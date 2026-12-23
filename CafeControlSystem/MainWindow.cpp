@@ -161,6 +161,54 @@ namespace {
         return {};
     }
 
+    struct CartDisplayRow {
+        bool isCombo = false;
+        std::string key;
+        QString title;
+        double unitPrice = 0.0;
+        int quantity = 0;
+        double sum = 0.0;
+    };
+
+    void appendCartLine(const Order& order, const OrderLine& line,
+        std::vector<CartDisplayRow>& displayRows,
+        std::map<std::string, std::size_t, std::less<>>& comboRowIndex,
+        std::map<std::string, std::vector<std::string>, std::less<>>& comboDishes) {
+        if (!line.isFromCombo()) {
+            displayRows.push_back({
+                false,
+                line.dishName(),
+                q(line.dishName()),
+                line.price(),
+                line.quantity(),
+                line.sum()
+                });
+            return;
+        }
+        const std::string& combo = line.comboName();
+        auto it = comboRowIndex.find(combo);
+        if (it == comboRowIndex.end()) {
+            comboRowIndex[combo] = displayRows.size();
+            comboDishes[combo].push_back(line.dishName());
+            displayRows.push_back({
+                true,
+                combo,
+                q("Комбо «" + combo + "»\nСостав: " + line.dishName()),
+                0.0,
+                order.comboQuantity(combo),
+                line.sum()
+                });
+            return;
+        }
+        CartDisplayRow& existing = displayRows[it->second];
+        existing.sum += line.sum();
+        auto& dishes = comboDishes[combo];
+        if (std::find(dishes.begin(), dishes.end(), line.dishName()) == dishes.end()) {
+            dishes.push_back(line.dishName());
+            existing.title += q(", " + line.dishName());
+        }
+    }
+
     bool askDish(QWidget* parent, const QString& title, bool isNew, QString& name, double& price,
         int& portions, int& amount, QString& unit, bool& madeToOrder, QString& ingredients) {
         QDialog dialog(parent);
@@ -1100,15 +1148,7 @@ void MainWindow::showDishInfo(const std::string& name, bool isCombo) {
     dishInfo_->setText(text);
 }
 
-void MainWindow::refreshOrderPage() {
-    const Order& order = cafe_.currentOrder();
-    bool editing = cafe_.isEditingOrder();
-    QString title = order.tableName().empty() ? QString("Быстрый заказ") : q(order.tableName());
-    if (editing) title += "  ·  заказ №" + QString::number(order.number()) + " (редактирование)";
-    orderTitle_->setText(title);
-    precheckButton_->setVisible(!order.tableName().empty());
-    precheckButton_->setText(editing ? "Сохранить изменения" : "Пречек");
-
+void MainWindow::populateOrderCategories() {
     while (std::unique_ptr<QLayoutItem> item{ categoryGrid_->takeAt(0) }) {
         std::unique_ptr<QWidget> widget{ item->widget() };
     }
@@ -1132,83 +1172,100 @@ void MainWindow::refreshOrderPage() {
         ++index;
     }
     categoryGrid_->setRowStretch(index / 2 + 1, 1);
+}
 
-    dishList_->clear();
-    auto addDishItem = [this](const Dish& dish, const QString& categoryTitle) {
-        QString text = q(dish.name());
-        if (dish.amount() > 0) text += "  ·  " + q(dish.amountText());
-        if (!categoryTitle.isEmpty()) text += "  ·  " + categoryTitle;
-        text += "\n" + q(formatMoney(dish.price()));
-        text += dish.isMadeToOrder() ? QString("   ·   готовится под заказ")
-            : "   ·   осталось " + QString::number(dish.portions());
-        if (dish.isStopped()) text += "   ·   СТОП-ЛИСТ";
-        auto* item = new QListWidgetItem(text, dishList_);
-        item->setData(Qt::UserRole, q(dish.name()));
-        item->setData(Qt::UserRole + 1, false);
-        bool unavailable = dish.isStopped() || (!dish.isMadeToOrder() && dish.portions() == 0);
-        if (unavailable) item->setForeground(QBrush(QColor(Theme::textMuted)));
-        };
-    auto addComboItem = [this](const Combo& combo, bool showTag) {
-        double orig = cafe_.comboOriginalPrice(combo);
-        double finalPrice = cafe_.comboFinalPrice(combo);
-        QString text = q(combo.name());
-        if (showTag) text += "  ·  Комбо";
-        text += "\n" + q(formatMoney(finalPrice)) + " (вместо " + q(formatMoney(orig)) +
-            ", -" + QString::number(combo.discountPercent()) + "%)   ·   " + q(combo.dishesText());
-        bool available = cafe_.isComboAvailable(combo);
-        if (!available) text += "   ·   НЕДОСТУПНО";
-        auto* item = new QListWidgetItem(text, dishList_);
-        item->setData(Qt::UserRole, q(combo.name()));
-        item->setData(Qt::UserRole + 1, true);
-        if (!available) item->setForeground(QBrush(QColor(Theme::textMuted)));
-        };
+void MainWindow::addOrderDishItem(const Dish& dish, const QString& categoryTitle) {
+    QString text = q(dish.name());
+    if (dish.amount() > 0) text += "  ·  " + q(dish.amountText());
+    if (!categoryTitle.isEmpty()) text += "  ·  " + categoryTitle;
+    text += "\n" + q(formatMoney(dish.price()));
+    text += dish.isMadeToOrder() ? QString("   ·   готовится под заказ")
+        : "   ·   осталось " + QString::number(dish.portions());
+    if (dish.isStopped()) text += "   ·   СТОП-ЛИСТ";
+    auto* item = new QListWidgetItem(text, dishList_);
+    item->setData(Qt::UserRole, q(dish.name()));
+    item->setData(Qt::UserRole + 1, false);
+    bool unavailable = dish.isStopped() || (!dish.isMadeToOrder() && dish.portions() == 0);
+    if (unavailable) item->setForeground(QBrush(QColor(Theme::textMuted)));
+}
 
-    QString query = orderDishSearch_->text().trimmed();
-    if (!query.isEmpty()) {
-        int foundCount = 0;
-        for (const auto& category : cafe_.categories().all()) {
-            for (const auto& dish : category.dishes()) {
-                if (!q(dish.name()).contains(query, Qt::CaseInsensitive)) continue;
-                addDishItem(dish, q(category.name()));
-                ++foundCount;
-            }
-        }
-        for (const auto& combo : cafe_.combos().all()) {
-            if (!q(combo.name()).contains(query, Qt::CaseInsensitive)) continue;
-            addComboItem(combo, true);
+void MainWindow::addOrderComboItem(const Combo& combo, bool showTag) {
+    double orig = cafe_.comboOriginalPrice(combo);
+    double finalPrice = cafe_.comboFinalPrice(combo);
+    QString text = q(combo.name());
+    if (showTag) text += "  ·  Комбо";
+    text += "\n" + q(formatMoney(finalPrice)) + " (вместо " + q(formatMoney(orig)) +
+        ", -" + QString::number(combo.discountPercent()) + "%)   ·   " + q(combo.dishesText());
+    bool available = cafe_.isComboAvailable(combo);
+    if (!available) text += "   ·   НЕДОСТУПНО";
+    auto* item = new QListWidgetItem(text, dishList_);
+    item->setData(Qt::UserRole, q(combo.name()));
+    item->setData(Qt::UserRole + 1, true);
+    if (!available) item->setForeground(QBrush(QColor(Theme::textMuted)));
+}
+
+void MainWindow::populateOrderSearchResults(const QString& query) {
+    int foundCount = 0;
+    for (const auto& category : cafe_.categories().all()) {
+        for (const auto& dish : category.dishes()) {
+            if (!q(dish.name()).contains(query, Qt::CaseInsensitive)) continue;
+            addOrderDishItem(dish, q(category.name()));
             ++foundCount;
         }
-        openCategoryLabel_->setText("Поиск «" + query + "»: найдено " + QString::number(foundCount));
-        openCategoryLabel_->setStyleSheet(Theme::categoryLabelStyle(QColor(Theme::headerBg)));
-        cashStack_->setCurrentIndex(1);
+    }
+    for (const auto& combo : cafe_.combos().all()) {
+        if (!q(combo.name()).contains(query, Qt::CaseInsensitive)) continue;
+        addOrderComboItem(combo, true);
+        ++foundCount;
+    }
+    openCategoryLabel_->setText("Поиск «" + query + "»: найдено " + QString::number(foundCount));
+    openCategoryLabel_->setStyleSheet(Theme::categoryLabelStyle(QColor(Theme::headerBg)));
+    cashStack_->setCurrentIndex(1);
+}
+
+void MainWindow::populateOrderComboList() {
+    QColor color = categoryColor(Cafe::COMBO_CATEGORY);
+    openCategoryLabel_->setText(q(Cafe::COMBO_CATEGORY));
+    openCategoryLabel_->setStyleSheet(Theme::categoryLabelStyle(color));
+    for (const auto& combo : cafe_.combos().all()) {
+        addOrderComboItem(combo, false);
+    }
+}
+
+void MainWindow::populateOrderCategoryDishes() {
+    const Category* open = cafe_.categories().findIf(
+        [this](const Category& c) { return c.name() == openCategory_; });
+    if (open == nullptr) {
+        openCategory_.clear();
+        cashStack_->setCurrentIndex(0);
+        return;
+    }
+    QColor color = categoryColor(open->name());
+    openCategoryLabel_->setText(q(open->name()));
+    openCategoryLabel_->setStyleSheet(Theme::categoryLabelStyle(color));
+    for (const auto& dish : open->dishes()) {
+        addOrderDishItem(dish, QString());
+    }
+}
+
+void MainWindow::populateOrderMenuItems() {
+    dishList_->clear();
+    QString query = orderDishSearch_->text().trimmed();
+    if (!query.isEmpty()) {
+        populateOrderSearchResults(query);
     }
     else if (openCategory_ == Cafe::COMBO_CATEGORY &&
         cafe_.categories().findIf([](const Category& c) { return c.name() == Cafe::COMBO_CATEGORY; }) != nullptr) {
-        QColor color = categoryColor(Cafe::COMBO_CATEGORY);
-        openCategoryLabel_->setText(q(Cafe::COMBO_CATEGORY));
-        openCategoryLabel_->setStyleSheet(Theme::categoryLabelStyle(color));
-        for (const auto& combo : cafe_.combos().all()) {
-            addComboItem(combo, false);
-        }
+        populateOrderComboList();
     }
     else {
-        const Category* open = cafe_.categories().findIf(
-            [this](const Category& c) { return c.name() == openCategory_; });
-        if (open == nullptr) {
-            openCategory_.clear();
-            cashStack_->setCurrentIndex(0);
-        }
-        else {
-            QColor color = categoryColor(open->name());
-            openCategoryLabel_->setText(q(open->name()));
-            openCategoryLabel_->setStyleSheet(Theme::categoryLabelStyle(color));
-            for (const auto& dish : open->dishes()) {
-                addDishItem(dish, QString());
-            }
-        }
+        populateOrderCategoryDishes();
     }
     showDishInfo(infoDish_, infoIsCombo_);
+}
 
+void MainWindow::populateOrderCart() {
+    const Order& order = cafe_.currentOrder();
     if (order.customerPhone().empty()) {
         customerLabel_->setText("Клиент не выбран, скидки нет");
     }
@@ -1217,86 +1274,41 @@ void MainWindow::refreshOrderPage() {
             "), скидка " + std::to_string(order.discountPercent()) + "%"));
     }
 
-    struct DisplayRow {
-        bool isCombo = false;
-        std::string key;
-        QString title;
-        double unitPrice = 0.0;
-        int quantity = 0;
-        double sum = 0.0;
-    };
-    std::vector<DisplayRow> displayRows;
-    std::map<std::string, std::size_t> comboRowIndex;
-    std::map<std::string, std::vector<std::string>> comboDishes;
-
+    std::vector<CartDisplayRow> displayRows;
+    std::map<std::string, std::size_t, std::less<>> comboRowIndex;
+    std::map<std::string, std::vector<std::string>, std::less<>> comboDishes;
     for (const auto& line : order.lines()) {
-        if (!line.isFromCombo()) {
-            displayRows.push_back({
-                false,
-                line.dishName(),
-                q(line.dishName()),
-                line.price(),
-                line.quantity(),
-                line.sum()
-                });
-            continue;
-        }
-        const std::string& combo = line.comboName();
-        auto it = comboRowIndex.find(combo);
-        if (it == comboRowIndex.end()) {
-            comboRowIndex[combo] = displayRows.size();
-            comboDishes[combo].push_back(line.dishName());
-            displayRows.push_back({
-                true,
-                combo,
-                q("Комбо «" + combo + "»\nСостав: " + line.dishName()),
-                0.0,
-                order.comboQuantity(combo),
-                line.sum()
-                });
-        }
-        else {
-            DisplayRow& existing = displayRows[it->second];
-            existing.sum += line.sum();
-            auto& dishes = comboDishes[combo];
-            if (std::find(dishes.begin(), dishes.end(), line.dishName()) == dishes.end()) {
-                dishes.push_back(line.dishName());
-                existing.title += q(", " + line.dishName());
-            }
-        }
+        appendCartLine(order, line, displayRows, comboRowIndex, comboDishes);
     }
 
     orderTable_->setRowCount(0);
     orderTable_->setRowCount(static_cast<int>(displayRows.size()));
     int row = 0;
-    for (DisplayRow& item : displayRows) {
+    for (CartDisplayRow& item : displayRows) {
         if (item.isCombo && item.quantity > 0) {
             item.unitPrice = item.sum / item.quantity;
         }
         orderTable_->setItem(row, 0, cell(item.title));
         orderTable_->setItem(row, 1, cell(q(formatMoney(item.unitPrice)), true));
+        std::string key = item.key;
+        int qty = item.quantity;
         if (item.isCombo) {
-            std::string combo = item.key;
-            int qty = item.quantity;
             orderTable_->setCellWidget(row, 2, stepper(qty,
-                [this, combo]() { cafe_.removeComboFromOrder(combo, 1); },
-                [this, combo]() { cafe_.addComboToOrder(combo, 1); }));
-            orderTable_->setItem(row, 3, cell(q(formatMoney(item.sum)), true));
+                [this, key]() { cafe_.removeComboFromOrder(key, 1); },
+                [this, key]() { cafe_.addComboToOrder(key, 1); }));
             orderTable_->setCellWidget(row, 4, rowButtons({
-                { "Убрать", [this, combo, qty]() { cafe_.removeComboFromOrder(combo, qty); }, true, true }
+                { "Убрать", [this, key, qty]() { cafe_.removeComboFromOrder(key, qty); }, true, true }
                 }));
         }
         else {
-            std::string name = item.key;
-            int qty = item.quantity;
             orderTable_->setCellWidget(row, 2, stepper(qty,
-                [this, name]() { cafe_.removeFromOrder(name, 1); },
-                [this, name]() { cafe_.addToOrder(name, 1); }));
-            orderTable_->setItem(row, 3, cell(q(formatMoney(item.sum)), true));
+                [this, key]() { cafe_.removeFromOrder(key, 1); },
+                [this, key]() { cafe_.addToOrder(key, 1); }));
             orderTable_->setCellWidget(row, 4, rowButtons({
-                { "Убрать", [this, name, qty]() { cafe_.removeFromOrder(name, qty); }, true, true }
+                { "Убрать", [this, key, qty]() { cafe_.removeFromOrder(key, qty); }, true, true }
                 }));
         }
+        orderTable_->setItem(row, 3, cell(q(formatMoney(item.sum)), true));
         ++row;
     }
     fitActionColumn(orderTable_, 2);
@@ -1309,6 +1321,20 @@ void MainWindow::refreshOrderPage() {
         q(formatMoney(order.discountAmount())) + "</span><br>" +
         "<span style='font-size:17pt; font-weight:bold; color:" + QString(Theme::accent) + "'>ИТОГО: " +
         q(formatMoney(order.total())) + "</span>");
+}
+
+void MainWindow::refreshOrderPage() {
+    const Order& order = cafe_.currentOrder();
+    bool editing = cafe_.isEditingOrder();
+    QString title = order.tableName().empty() ? QString("Быстрый заказ") : q(order.tableName());
+    if (editing) title += "  ·  заказ №" + QString::number(order.number()) + " (редактирование)";
+    orderTitle_->setText(title);
+    precheckButton_->setVisible(!order.tableName().empty());
+    precheckButton_->setText(editing ? "Сохранить изменения" : "Пречек");
+
+    populateOrderCategories();
+    populateOrderMenuItems();
+    populateOrderCart();
 }
 
 QWidget* MainWindow::buildSettingsPage() {
@@ -1451,21 +1477,7 @@ void MainWindow::editDishDialog(const std::string& dishName) {
         amount, unit.toStdString(), madeToOrder);
 }
 
-void MainWindow::refreshMenu() {
-    bool admin = cafe_.isAdmin();
-    menuNotice_->setVisible(!admin);
-    menuCategoryEdit_->setEnabled(admin);
-    addCategoryButton_->setEnabled(admin);
-
-    const Category* selected = cafe_.categories().findIf(
-        [this](const Category& c) { return c.name() == menuCategory_; });
-    if (selected == nullptr && !cafe_.categories().empty()) {
-        selected = &cafe_.categories().all().front();
-        menuCategory_ = selected->name();
-    }
-    if (selected == nullptr) menuCategory_.clear();
-    addDishButton_->setEnabled(admin && menuCategory_ != Cafe::COMBO_CATEGORY);
-
+void MainWindow::populateMenuCategories(bool admin) {
     menuCategories_->setRowCount(0);
     menuCategories_->setRowCount(static_cast<int>(cafe_.categories().size()));
     int row = 0;
@@ -1491,7 +1503,105 @@ void MainWindow::refreshMenu() {
         ++row;
     }
     fitActionColumn(menuCategories_, 2);
+}
 
+void MainWindow::collectMenuDishes(const QString& query, const Category* selected,
+    std::vector<std::pair<const Category*, const Dish*>>& out) const {
+    if (query.isEmpty()) {
+        if (selected == nullptr) return;
+        for (const auto& dish : selected->dishes()) {
+            out.emplace_back(selected, &dish);
+        }
+        return;
+    }
+    for (const auto& category : cafe_.categories().all()) {
+        for (const auto& dish : category.dishes()) {
+            if (q(dish.name()).contains(query, Qt::CaseInsensitive)) {
+                out.emplace_back(&category, &dish);
+            }
+        }
+    }
+}
+
+void MainWindow::addMenuDishRow(int row, const Category& category, const Dish& dish, bool admin) {
+    std::string name = dish.name();
+    menuDishes_->setItem(row, 0, cell(q(name)));
+    auto* categoryItem = cell(q(category.name()));
+    QColor categoryTone = categoryColor(category.name());
+    categoryItem->setBackground(QBrush(categoryTone));
+    categoryItem->setForeground(QBrush(Theme::textOn(categoryTone)));
+    menuDishes_->setItem(row, 1, categoryItem);
+    menuDishes_->setItem(row, 2, cell(q(dish.amountText()), true));
+    menuDishes_->setItem(row, 3, cell(q(formatMoney(dish.price())), true));
+
+    if (dish.isMadeToOrder()) {
+        auto* note = cell("под заказ");
+        note->setTextAlignment(Qt::AlignCenter);
+        note->setForeground(QBrush(QColor(Theme::textMuted)));
+        menuDishes_->setItem(row, 4, note);
+    }
+    else {
+        menuDishes_->setCellWidget(row, 4, stepper(dish.portions(),
+            [this, name]() { cafe_.changeDishPortions(name, -1); },
+            [this, name]() { cafe_.changeDishPortions(name, +1); }));
+    }
+
+    auto* stopBox = new QWidget;
+    auto* stopLayout = new QHBoxLayout(stopBox);
+    stopLayout->setContentsMargins(0, 0, 0, 0);
+    stopLayout->setAlignment(Qt::AlignCenter);
+    auto* stopCheck = new QCheckBox;
+    stopCheck->setChecked(dish.isStopped());
+    stopLayout->addWidget(stopCheck);
+    connect(stopCheck, &QCheckBox::clicked, this, [this, name](bool checked) {
+        act([this, name, checked]() { cafe_.setDishStopped(name, checked); });
+        });
+    menuDishes_->setCellWidget(row, 5, stopBox);
+
+    menuDishes_->setItem(row, 6, cell(q(dish.ingredientsText())));
+    menuDishes_->setCellWidget(row, 7, rowButtons({
+        { "Изменить", [this, name]() { editDishDialog(name); }, admin },
+        { "Удалить", [this, name]() {
+            if (!confirm(this, "Удалить блюдо «" + q(name) + "»?")) return;
+            cafe_.removeDish(name);
+        }, admin, true }
+        }));
+}
+
+void MainWindow::addMenuComboRow(int row, const Combo& combo, bool admin) {
+    std::string name = combo.name();
+    menuDishes_->setItem(row, 0, cell(q(name)));
+    auto* categoryItem = cell(q(Cafe::COMBO_CATEGORY));
+    QColor categoryTone = categoryColor(Cafe::COMBO_CATEGORY);
+    categoryItem->setBackground(QBrush(categoryTone));
+    categoryItem->setForeground(QBrush(Theme::textOn(categoryTone)));
+    menuDishes_->setItem(row, 1, categoryItem);
+    menuDishes_->setItem(row, 2, cell("набор"));
+    menuDishes_->setItem(row, 3, cell(q(formatMoney(cafe_.comboFinalPrice(combo))), true));
+
+    auto* availItem = cell(cafe_.isComboAvailable(combo) ? QString("доступно") : QString("нет в наличии"));
+    availItem->setTextAlignment(Qt::AlignCenter);
+    if (!cafe_.isComboAvailable(combo)) availItem->setForeground(QBrush(QColor(Theme::textMuted)));
+    menuDishes_->setItem(row, 4, availItem);
+
+    auto* dashItem = cell("-");
+    dashItem->setTextAlignment(Qt::AlignCenter);
+    menuDishes_->setItem(row, 5, dashItem);
+
+    QString details = q(combo.dishesText() + " (без скидки " +
+        formatMoney(cafe_.comboOriginalPrice(combo)) + ", скидка " +
+        std::to_string(combo.discountPercent()) + "%)");
+    menuDishes_->setItem(row, 6, cell(details));
+    menuDishes_->setCellWidget(row, 7, rowButtons({
+        { "Изменить", [this, name]() { editComboDialog(name); }, admin },
+        { "Удалить", [this, name]() {
+            if (!confirm(this, "Удалить комбо «" + q(name) + "»?")) return;
+            cafe_.removeCombo(name);
+        }, admin, true }
+        }));
+}
+
+void MainWindow::populateMenuDishes(bool admin, const Category* selected) {
     QString query = menuSearch_->text().trimmed();
     menuDishes_->setRowCount(0);
     if (query.isEmpty() && selected == nullptr) {
@@ -1501,11 +1611,7 @@ void MainWindow::refreshMenu() {
         return;
     }
 
-    struct DishRow {
-        const Category* category;
-        const Dish* dish;
-    };
-    std::vector<DishRow> foundDishes;
+    std::vector<std::pair<const Category*, const Dish*>> foundDishes;
     std::vector<const Combo*> foundCombos;
 
     if (query.isEmpty() && menuCategory_ == Cafe::COMBO_CATEGORY) {
@@ -1513,13 +1619,7 @@ void MainWindow::refreshMenu() {
         menuDishesTitle_->setText("Категория: Комбо (комбо-наборы)");
     }
     else {
-        for (const auto& category : cafe_.categories().all()) {
-            if (query.isEmpty() && category.name() != menuCategory_) continue;
-            for (const auto& dish : category.dishes()) {
-                if (!query.isEmpty() && !q(dish.name()).contains(query, Qt::CaseInsensitive)) continue;
-                foundDishes.push_back({ &category, &dish });
-            }
-        }
+        collectMenuDishes(query, selected, foundDishes);
         if (!query.isEmpty()) {
             for (const auto& combo : cafe_.combos().all()) {
                 if (q(combo.name()).contains(query, Qt::CaseInsensitive)) foundCombos.push_back(&combo);
@@ -1533,89 +1633,34 @@ void MainWindow::refreshMenu() {
     }
 
     menuDishes_->setRowCount(static_cast<int>(foundDishes.size() + foundCombos.size()));
-    row = 0;
-    for (const DishRow& item : foundDishes) {
-        const Dish& dish = *item.dish;
-        std::string name = dish.name();
-        menuDishes_->setItem(row, 0, cell(q(name)));
-        auto* categoryItem = cell(q(item.category->name()));
-        QColor categoryTone = categoryColor(item.category->name());
-        categoryItem->setBackground(QBrush(categoryTone));
-        categoryItem->setForeground(QBrush(Theme::textOn(categoryTone)));
-        menuDishes_->setItem(row, 1, categoryItem);
-        menuDishes_->setItem(row, 2, cell(q(dish.amountText()), true));
-        menuDishes_->setItem(row, 3, cell(q(formatMoney(dish.price())), true));
-
-        if (dish.isMadeToOrder()) {
-            auto* note = cell("под заказ");
-            note->setTextAlignment(Qt::AlignCenter);
-            note->setForeground(QBrush(QColor(Theme::textMuted)));
-            menuDishes_->setItem(row, 4, note);
-        }
-        else {
-            menuDishes_->setCellWidget(row, 4, stepper(dish.portions(),
-                [this, name]() { cafe_.changeDishPortions(name, -1); },
-                [this, name]() { cafe_.changeDishPortions(name, +1); }));
-        }
-
-        auto* stopBox = new QWidget;
-        auto* stopLayout = new QHBoxLayout(stopBox);
-        stopLayout->setContentsMargins(0, 0, 0, 0);
-        stopLayout->setAlignment(Qt::AlignCenter);
-        auto* stopCheck = new QCheckBox;
-        stopCheck->setChecked(dish.isStopped());
-        stopLayout->addWidget(stopCheck);
-        connect(stopCheck, &QCheckBox::clicked, this, [this, name](bool checked) {
-            act([this, name, checked]() { cafe_.setDishStopped(name, checked); });
-            });
-        menuDishes_->setCellWidget(row, 5, stopBox);
-
-        menuDishes_->setItem(row, 6, cell(q(dish.ingredientsText())));
-        menuDishes_->setCellWidget(row, 7, rowButtons({
-            { "Изменить", [this, name]() { editDishDialog(name); }, admin },
-            { "Удалить", [this, name]() {
-                if (!confirm(this, "Удалить блюдо «" + q(name) + "»?")) return;
-                cafe_.removeDish(name);
-            }, admin, true }
-            }));
-        ++row;
+    int row = 0;
+    for (const auto& item : foundDishes) {
+        addMenuDishRow(row++, *item.first, *item.second, admin);
     }
-
     for (const Combo* combo : foundCombos) {
-        std::string name = combo->name();
-        menuDishes_->setItem(row, 0, cell(q(name)));
-        auto* categoryItem = cell(q(Cafe::COMBO_CATEGORY));
-        QColor categoryTone = categoryColor(Cafe::COMBO_CATEGORY);
-        categoryItem->setBackground(QBrush(categoryTone));
-        categoryItem->setForeground(QBrush(Theme::textOn(categoryTone)));
-        menuDishes_->setItem(row, 1, categoryItem);
-        menuDishes_->setItem(row, 2, cell("набор"));
-        menuDishes_->setItem(row, 3, cell(q(formatMoney(cafe_.comboFinalPrice(*combo))), true));
-
-        auto* availItem = cell(cafe_.isComboAvailable(*combo) ? QString("доступно") : QString("нет в наличии"));
-        availItem->setTextAlignment(Qt::AlignCenter);
-        if (!cafe_.isComboAvailable(*combo)) availItem->setForeground(QBrush(QColor(Theme::textMuted)));
-        menuDishes_->setItem(row, 4, availItem);
-
-        auto* dashItem = cell("-");
-        dashItem->setTextAlignment(Qt::AlignCenter);
-        menuDishes_->setItem(row, 5, dashItem);
-
-        QString details = q(combo->dishesText() + " (без скидки " +
-            formatMoney(cafe_.comboOriginalPrice(*combo)) + ", скидка " +
-            std::to_string(combo->discountPercent()) + "%)");
-        menuDishes_->setItem(row, 6, cell(details));
-        menuDishes_->setCellWidget(row, 7, rowButtons({
-            { "Изменить", [this, name]() { editComboDialog(name); }, admin },
-            { "Удалить", [this, name]() {
-                if (!confirm(this, "Удалить комбо «" + q(name) + "»?")) return;
-                cafe_.removeCombo(name);
-            }, admin, true }
-            }));
-        ++row;
+        addMenuComboRow(row++, *combo, admin);
     }
     fitActionColumn(menuDishes_, 4);
     fitActionColumn(menuDishes_, 7);
+}
+
+void MainWindow::refreshMenu() {
+    bool admin = cafe_.isAdmin();
+    menuNotice_->setVisible(!admin);
+    menuCategoryEdit_->setEnabled(admin);
+    addCategoryButton_->setEnabled(admin);
+
+    const Category* selected = cafe_.categories().findIf(
+        [this](const Category& c) { return c.name() == menuCategory_; });
+    if (selected == nullptr && !cafe_.categories().empty()) {
+        selected = &cafe_.categories().all().front();
+        menuCategory_ = selected->name();
+    }
+    if (selected == nullptr) menuCategory_.clear();
+    addDishButton_->setEnabled(admin && menuCategory_ != Cafe::COMBO_CATEGORY);
+
+    populateMenuCategories(admin);
+    populateMenuDishes(admin, selected);
 }
 
 QWidget* MainWindow::buildCustomersTab() {
@@ -2419,6 +2464,94 @@ void MainWindow::editComboDialog(const std::string& comboName) {
     cafe_.editCombo(comboName, Combo(name.toStdString(), dishNames, discount));
 }
 
+void MainWindow::populatePopularityList() {
+    bool hasDishes = !lastAnalysis_.dishPopularity.empty();
+    dishPopularityHint_->setVisible(hasDishes);
+    dishPopularityEmpty_->setVisible(!hasDishes);
+    dishPopularityList_->setVisible(hasDishes);
+    dishPopularityList_->clear();
+    for (const DishPopularity& item : lastAnalysis_.dishPopularity) {
+        auto* listItem = new QListWidgetItem(q(item.dishName), dishPopularityList_);
+        listItem->setData(Qt::UserRole, q(item.dishName));
+    }
+}
+
+void MainWindow::populateComboSuggestions(bool admin) {
+    bool hasSuggestions = !lastAnalysis_.suggestions.empty();
+    comboSuggestionsHint_->setVisible(hasSuggestions);
+    comboSuggestionsEmpty_->setVisible(!hasSuggestions);
+    comboSuggestionsTable_->setVisible(hasSuggestions);
+    comboSuggestionsTable_->setRowCount(0);
+    if (!hasSuggestions) {
+        comboSuggestionsEmpty_->setText(
+            lastAnalysis_.analyzedReceipts == 0
+            ? "Недостаточно данных: история завершённых чеков пока пуста."
+            : "Пока не найдено сочетаний из 2–3 блюд, которые встречались вместе хотя бы в 2 завершённых чеках.");
+        return;
+    }
+
+    comboSuggestionsTable_->setRowCount(static_cast<int>(lastAnalysis_.suggestions.size()));
+    int row = 0;
+    for (const ComboSuggestion& s : lastAnalysis_.suggestions) {
+        comboSuggestionsTable_->setItem(row, 0, cell(q(s.dishesText())));
+        comboSuggestionsTable_->setItem(row, 1, cell(QString::number(s.coPurchaseCount), true));
+
+        auto* popItem = cell(q(s.popularityLabel));
+        popItem->setTextAlignment(Qt::AlignCenter);
+        if (s.popularityLabel == "Высокая") {
+            popItem->setBackground(QBrush(QColor(Theme::successBg)));
+            popItem->setForeground(QBrush(QColor(Theme::success)));
+        }
+        else if (s.popularityLabel == "Средняя") {
+            popItem->setBackground(QBrush(QColor(Theme::warningBg)));
+            popItem->setForeground(QBrush(QColor(Theme::warning)));
+        }
+        comboSuggestionsTable_->setItem(row, 2, popItem);
+
+        std::vector<std::string> dishes = s.dishNames;
+        QString suggestedName = "Комбо: " + q(s.dishesText());
+        comboSuggestionsTable_->setCellWidget(row, 3, rowButtons({
+            { "Создать комбо", [this, dishes, suggestedName]() {
+                createComboDialog(dishes, suggestedName);
+            }, admin, false, true }
+            }));
+        ++row;
+    }
+    comboSuggestionsTable_->resizeColumnToContents(1);
+    comboSuggestionsTable_->resizeColumnToContents(2);
+    fitActionColumn(comboSuggestionsTable_, 3);
+}
+
+void MainWindow::populateSavedCombos(bool admin) {
+    bool hasSaved = !cafe_.combos().empty();
+    savedCombosEmpty_->setVisible(!hasSaved);
+    savedCombosTable_->setVisible(hasSaved);
+    savedCombosTable_->setRowCount(0);
+    if (!hasSaved) return;
+
+    savedCombosTable_->setRowCount(static_cast<int>(cafe_.combos().size()));
+    int row = 0;
+    for (const Combo& combo : cafe_.combos().all()) {
+        std::string name = combo.name();
+        double orig = cafe_.comboOriginalPrice(combo);
+        double fin = cafe_.comboFinalPrice(combo);
+        savedCombosTable_->setItem(row, 0, cell(q(name)));
+        savedCombosTable_->setItem(row, 1, cell(q(combo.dishesText())));
+        savedCombosTable_->setItem(row, 2, cell(q(formatMoney(orig)), true));
+        savedCombosTable_->setItem(row, 3, cell(QString::number(combo.discountPercent()) + "%", true));
+        savedCombosTable_->setItem(row, 4, cell(q(formatMoney(fin)), true));
+        savedCombosTable_->setCellWidget(row, 5, rowButtons({
+            { "Изменить", [this, name]() { editComboDialog(name); }, admin },
+            { "Удалить", [this, name]() {
+                if (!confirm(this, "Удалить комбо «" + q(name) + "»?")) return;
+                cafe_.removeCombo(name);
+            }, admin, true }
+            }));
+        ++row;
+    }
+    fitActionColumn(savedCombosTable_, 5);
+}
+
 void MainWindow::refreshComboTab() {
     bool admin = cafe_.isAdmin();
     comboNotice_->setVisible(!admin);
@@ -2430,87 +2563,7 @@ void MainWindow::refreshComboTab() {
         "     Блюд участвовало в продажах: " + QString::number(lastAnalysis_.participatingDishes) +
         "     Найдено сочетаний (от 2 чеков): " + QString::number(lastAnalysis_.foundCombinations));
 
-    bool hasDishes = !lastAnalysis_.dishPopularity.empty();
-    dishPopularityHint_->setVisible(hasDishes);
-    dishPopularityEmpty_->setVisible(!hasDishes);
-    dishPopularityList_->setVisible(hasDishes);
-    dishPopularityList_->clear();
-    if (hasDishes) {
-        for (const DishPopularity& item : lastAnalysis_.dishPopularity) {
-            auto* listItem = new QListWidgetItem(q(item.dishName), dishPopularityList_);
-            listItem->setData(Qt::UserRole, q(item.dishName));
-        }
-    }
-
-    bool hasSuggestions = !lastAnalysis_.suggestions.empty();
-    comboSuggestionsHint_->setVisible(hasSuggestions);
-    comboSuggestionsEmpty_->setVisible(!hasSuggestions);
-    comboSuggestionsTable_->setVisible(hasSuggestions);
-    if (!hasSuggestions) {
-        comboSuggestionsEmpty_->setText(
-            lastAnalysis_.analyzedReceipts == 0
-            ? "Недостаточно данных: история завершённых чеков пока пуста."
-            : "Пока не найдено сочетаний из 2–3 блюд, которые встречались вместе хотя бы в 2 завершённых чеках.");
-    }
-    comboSuggestionsTable_->setRowCount(0);
-    if (hasSuggestions) {
-        comboSuggestionsTable_->setRowCount(static_cast<int>(lastAnalysis_.suggestions.size()));
-        int row = 0;
-        for (const ComboSuggestion& s : lastAnalysis_.suggestions) {
-            comboSuggestionsTable_->setItem(row, 0, cell(q(s.dishesText())));
-            comboSuggestionsTable_->setItem(row, 1, cell(QString::number(s.coPurchaseCount), true));
-
-            auto* popItem = cell(q(s.popularityLabel));
-            popItem->setTextAlignment(Qt::AlignCenter);
-            if (s.popularityLabel == "Высокая") {
-                popItem->setBackground(QBrush(QColor(Theme::successBg)));
-                popItem->setForeground(QBrush(QColor(Theme::success)));
-            }
-            else if (s.popularityLabel == "Средняя") {
-                popItem->setBackground(QBrush(QColor(Theme::warningBg)));
-                popItem->setForeground(QBrush(QColor(Theme::warning)));
-            }
-            comboSuggestionsTable_->setItem(row, 2, popItem);
-
-            std::vector<std::string> dishes = s.dishNames;
-            QString suggestedName = "Комбо: " + q(s.dishesText());
-            comboSuggestionsTable_->setCellWidget(row, 3, rowButtons({
-                { "Создать комбо", [this, dishes, suggestedName]() {
-                    createComboDialog(dishes, suggestedName);
-                }, admin, false, true }
-                }));
-            ++row;
-        }
-        comboSuggestionsTable_->resizeColumnToContents(1);
-        comboSuggestionsTable_->resizeColumnToContents(2);
-        fitActionColumn(comboSuggestionsTable_, 3);
-    }
-
-    bool hasSaved = !cafe_.combos().empty();
-    savedCombosEmpty_->setVisible(!hasSaved);
-    savedCombosTable_->setVisible(hasSaved);
-    savedCombosTable_->setRowCount(0);
-    if (hasSaved) {
-        savedCombosTable_->setRowCount(static_cast<int>(cafe_.combos().size()));
-        int row = 0;
-        for (const Combo& combo : cafe_.combos().all()) {
-            std::string name = combo.name();
-            double orig = cafe_.comboOriginalPrice(combo);
-            double fin = cafe_.comboFinalPrice(combo);
-            savedCombosTable_->setItem(row, 0, cell(q(name)));
-            savedCombosTable_->setItem(row, 1, cell(q(combo.dishesText())));
-            savedCombosTable_->setItem(row, 2, cell(q(formatMoney(orig)), true));
-            savedCombosTable_->setItem(row, 3, cell(QString::number(combo.discountPercent()) + "%", true));
-            savedCombosTable_->setItem(row, 4, cell(q(formatMoney(fin)), true));
-            savedCombosTable_->setCellWidget(row, 5, rowButtons({
-                { "Изменить", [this, name]() { editComboDialog(name); }, admin },
-                { "Удалить", [this, name]() {
-                    if (!confirm(this, "Удалить комбо «" + q(name) + "»?")) return;
-                    cafe_.removeCombo(name);
-                }, admin, true }
-                }));
-            ++row;
-        }
-        fitActionColumn(savedCombosTable_, 5);
-    }
+    populatePopularityList();
+    populateComboSuggestions(admin);
+    populateSavedCombos(admin);
 }

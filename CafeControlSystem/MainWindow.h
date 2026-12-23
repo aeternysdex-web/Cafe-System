@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 #include "Cafe.h"
 
@@ -55,13 +56,33 @@ private:
     void refreshAll();
     void refreshTables();
     void refreshOrderPage();
+    void populateOrderCategories();
+    void populateOrderMenuItems();
+    void populateOrderSearchResults(const QString& query);
+    void populateOrderComboList();
+    void populateOrderCategoryDishes();
+    void addOrderDishItem(const Dish& dish, const QString& categoryTitle);
+    void addOrderComboItem(const Combo& combo, bool showTag);
+    void populateOrderCart();
+
     void refreshSettingsAccess();
     void refreshMenu();
+    void populateMenuCategories(bool admin);
+    void populateMenuDishes(bool admin, const Category* selected);
+    void collectMenuDishes(const QString& query, const Category* selected,
+        std::vector<std::pair<const Category*, const Dish*>>& out) const;
+    void addMenuDishRow(int row, const Category& category, const Dish& dish, bool admin);
+    void addMenuComboRow(int row, const Combo& combo, bool admin);
+
     void refreshCustomers();
     void refreshStaff();
     void refreshTablesTab();
     void refreshOrders();
     void refreshComboTab();
+    void populatePopularityList();
+    void populateComboSuggestions(bool admin);
+    void populateSavedCombos(bool admin);
+
     void showDishInfo(const std::string& name, bool isCombo);
     void showDishPopularityInfo(const std::string& dishName);
     void showSuggestionInfo(int index);
