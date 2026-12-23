@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <map>
 
 #include "Combo.h"
@@ -80,7 +81,30 @@ namespace {
     }
 
     void setupActionColumn(QTableWidget* t, int column) {
-        t->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+        t->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Fixed);
+    }
+
+    void fitActionColumn(QTableWidget* t, int column) {
+        QHeaderView* header = t->horizontalHeader();
+        QFont headerFont = header->font();
+        headerFont.setBold(true);
+        QFontMetrics headerFm(headerFont);
+        QString headerText = t->horizontalHeaderItem(column)
+            ? t->horizontalHeaderItem(column)->text()
+            : QString();
+        int needed = headerText.isEmpty() ? 0 : (headerFm.horizontalAdvance(headerText) + 26);
+
+        QFontMetrics cellFm(t->font());
+        for (int r = 0; r < t->rowCount(); ++r) {
+            if (QWidget* w = t->cellWidget(r, column)) {
+                needed = std::max(needed, w->sizeHint().width() + 4);
+            }
+            else if (QTableWidgetItem* item = t->item(r, column)) {
+                needed = std::max(needed, cellFm.horizontalAdvance(item->text()) + 24);
+            }
+        }
+        header->setSectionResizeMode(column, QHeaderView::Fixed);
+        t->setColumnWidth(column, needed);
     }
 
     void prepareForm(QDialog& dialog, QFormLayout* form, int minWidth) {
@@ -103,7 +127,11 @@ namespace {
     public:
         using QWidget::QWidget;
         QSize sizeHint() const override {
-            return layout() ? layout()->minimumSize() : QWidget::sizeHint();
+            QSize s = layout() ? layout()->minimumSize() : QWidget::sizeHint();
+            return s.expandedTo(minimumSize());
+        }
+        QSize minimumSizeHint() const override {
+            return sizeHint();
         }
     };
 
@@ -444,43 +472,57 @@ QWidget* MainWindow::rowButtons(const std::vector<RowButton>& buttons) {
     auto* layout = new QHBoxLayout(box);
     layout->setContentsMargins(6, 4, 6, 4);
     layout->setSpacing(6);
-    for (const auto& item : buttons) {
-        auto* button = new QPushButton(item.text);
+
+    int totalWidth = 12;
+    for (std::size_t i = 0; i < buttons.size(); ++i) {
+        const auto& item = buttons[i];
+        auto* button = new QPushButton(item.text, box);
         button->setEnabled(item.enabled);
         button->setProperty("inTable", true);
         if (item.primary) button->setProperty("primary", true);
         if (item.danger) button->setProperty("danger", true);
+        button->ensurePolished();
+
         QFont font = button->font();
         if (item.primary) font.setBold(true);
         QFontMetrics fm(font);
-        int width = std::max(fm.horizontalAdvance(item.text) + 34, button->sizeHint().width() + 8);
+        int width = std::max(fm.horizontalAdvance(item.text) + 28, button->sizeHint().width() + 6);
         button->setFixedSize(width, 30);
+
+        totalWidth += width + (i > 0 ? 6 : 0);
         std::function<void()> action = item.action;
         connect(button, &QPushButton::clicked, this, [this, action]() { act(action); });
         layout->addWidget(button);
     }
+    layout->addStretch(1);
+    box->setMinimumSize(totalWidth, 38);
     return box;
 }
 
 QWidget* MainWindow::stepper(int value, const std::function<void()>& onMinus,
     const std::function<void()>& onPlus) {
-    auto* box = new QWidget;
+    auto* box = new RowBox;
     auto* layout = new QHBoxLayout(box);
-    layout->setContentsMargins(2, 0, 2, 0);
-    auto* minus = new QPushButton("-");
-    auto* label = new QLabel(QString::number(value));
-    auto* plus = new QPushButton("+");
+    layout->setContentsMargins(6, 4, 6, 4);
+    layout->setSpacing(6);
+    auto* minus = new QPushButton("-", box);
+    auto* label = new QLabel(QString::number(value), box);
+    auto* plus = new QPushButton("+", box);
     minus->setProperty("compact", true);
     plus->setProperty("compact", true);
-    minus->setFixedWidth(30);
-    plus->setFixedWidth(30);
+    minus->setFixedSize(30, 30);
+    plus->setFixedSize(30, 30);
     label->setAlignment(Qt::AlignCenter);
-    label->setMinimumWidth(30);
+    int labelWidth = std::max(30, label->fontMetrics().horizontalAdvance(label->text()) + 8);
+    label->setMinimumWidth(labelWidth);
+    layout->addStretch(1);
     layout->addWidget(minus);
     layout->addWidget(label);
     layout->addWidget(plus);
+    layout->addStretch(1);
     connect(minus, &QPushButton::clicked, this, [this, onMinus]() { act(onMinus); });
     connect(plus, &QPushButton::clicked, this, [this, onPlus]() { act(onPlus); });
+    box->setMinimumSize(12 + 30 + 6 + labelWidth + 6 + 30, 38);
     return box;
 }
 
@@ -868,9 +910,9 @@ QWidget* MainWindow::buildOrderPage() {
     orderTable_->verticalHeader()->setMinimumSectionSize(48);
     orderTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     orderTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    orderTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    setupActionColumn(orderTable_, 2);
     orderTable_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-    orderTable_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+    setupActionColumn(orderTable_, 4);
     orderTable_->onItemDropped = [this](const QString& name, bool isCombo) {
         std::string itemName = name.toStdString();
         act([this, itemName, isCombo]() {
@@ -1254,6 +1296,8 @@ void MainWindow::refreshOrderPage() {
         }
         ++row;
     }
+    fitActionColumn(orderTable_, 2);
+    fitActionColumn(orderTable_, 4);
 
     if (!commentEdit_->hasFocus()) commentEdit_->setText(q(order.comment()));
     totalLabel_->setText(
@@ -1360,7 +1404,9 @@ QWidget* MainWindow::buildMenuTab() {
     setupTable(menuDishes_, { "Название", "Категория", "Вес / объём", "Цена", "Остаток", "Стоп-лист", "Состав", "Действия" });
     menuDishes_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     menuDishes_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    setupActionColumn(menuDishes_, 4);
     menuDishes_->horizontalHeader()->setSectionResizeMode(6, QHeaderView::Stretch);
+    setupActionColumn(menuDishes_, 7);
     rightLayout->addWidget(menuDishes_, 1);
     connect(addDishButton_, &QPushButton::clicked, this, [this]() { act([this]() { addDishDialog(); }); });
 
@@ -1441,11 +1487,14 @@ void MainWindow::refreshMenu() {
         if (name == menuCategory_) menuCategories_->selectRow(row);
         ++row;
     }
+    fitActionColumn(menuCategories_, 2);
 
     QString query = menuSearch_->text().trimmed();
     menuDishes_->setRowCount(0);
     if (query.isEmpty() && selected == nullptr) {
         menuDishesTitle_->setText("Выберите категорию слева");
+        fitActionColumn(menuDishes_, 4);
+        fitActionColumn(menuDishes_, 7);
         return;
     }
 
@@ -1562,7 +1611,8 @@ void MainWindow::refreshMenu() {
             }));
         ++row;
     }
-    menuDishes_->resizeColumnToContents(7);
+    fitActionColumn(menuDishes_, 4);
+    fitActionColumn(menuDishes_, 7);
 }
 
 QWidget* MainWindow::buildCustomersTab() {
@@ -1658,6 +1708,7 @@ void MainWindow::refreshCustomers() {
             }));
         ++row;
     }
+    fitActionColumn(customersTable_, 5);
 }
 
 QWidget* MainWindow::buildStaffTab() {
@@ -1748,6 +1799,7 @@ void MainWindow::refreshStaff() {
             }));
         ++row;
     }
+    fitActionColumn(staffTable_, 6);
 }
 
 QWidget* MainWindow::buildTablesTab() {
@@ -1806,8 +1858,8 @@ void MainWindow::refreshTablesTab() {
             }));
         ++row;
     }
+    fitActionColumn(tablesAdminTable_, 2);
 }
-
 
 QWidget* MainWindow::buildOrdersTab() {
     auto* tab = new QWidget;
@@ -1913,7 +1965,6 @@ QWidget* MainWindow::buildOrdersTab() {
     return tab;
 }
 
-
 void MainWindow::showReceipt(int number) {
     auto sameNumber = [&](const Order& o) { return o.number() == number; };
     const Order* order = cafe_.openOrders().findIf(sameNumber);
@@ -1925,7 +1976,6 @@ void MainWindow::showReceipt(int number) {
     ordersPreview_->setPlainText(q(toText(*order)));
 }
 
-
 bool MainWindow::orderMatchesFilters(const Order& order) const {
     QString number = ordersSearchEdit_->text().trimmed();
     QString date = ordersDateEdit_->text().trimmed();
@@ -1933,7 +1983,6 @@ bool MainWindow::orderMatchesFilters(const Order& order) const {
     if (!date.isEmpty() && !q(order.dateTime()).contains(date)) return false;
     return true;
 }
-
 
 void MainWindow::refreshOrders() {
     ShiftReport report = cafe_.makeReport();
@@ -1965,6 +2014,7 @@ void MainWindow::refreshOrders() {
             }));
         ++row;
     }
+    fitActionColumn(openOrdersTable_, 5);
 
     std::vector<const Order*> shownClosed;
     const std::vector<Order>& closed = cafe_.history().all();
@@ -1999,6 +2049,7 @@ void MainWindow::refreshOrders() {
             }));
         ++row;
     }
+    fitActionColumn(closedOrdersTable_, 6);
 }
 
 QWidget* MainWindow::buildComboTab() {
@@ -2429,7 +2480,7 @@ void MainWindow::refreshComboTab() {
         }
         comboSuggestionsTable_->resizeColumnToContents(1);
         comboSuggestionsTable_->resizeColumnToContents(2);
-        comboSuggestionsTable_->resizeColumnToContents(3);
+        fitActionColumn(comboSuggestionsTable_, 3);
     }
 
     bool hasSaved = !cafe_.combos().empty();
@@ -2457,6 +2508,6 @@ void MainWindow::refreshComboTab() {
                 }));
             ++row;
         }
-        savedCombosTable_->resizeColumnToContents(5);
+        fitActionColumn(savedCombosTable_, 5);
     }
 }
