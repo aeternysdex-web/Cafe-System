@@ -49,6 +49,7 @@ private:
     QWidget* buildStaffTab();
     QWidget* buildTablesTab();
     QWidget* buildOrdersTab();
+    QWidget* buildComboTab();
     void buildFileMenu();
 
     void refreshAll();
@@ -60,7 +61,10 @@ private:
     void refreshStaff();
     void refreshTablesTab();
     void refreshOrders();
-    void showDishInfo(const std::string& name);
+    void refreshComboTab();
+    void showDishInfo(const std::string& name, bool isCombo);
+    void showDishPopularityInfo(const std::string& dishName);
+    void showSuggestionInfo(int index);
     void showReceipt(int number);
     bool orderMatchesFilters(const Order& order) const;
 
@@ -86,6 +90,9 @@ private:
     void addDishDialog();
     void editDishDialog(const std::string& dishName);
     void renameTableDialog(const std::string& tableName);
+    void createComboDialog(const std::vector<std::string>& initialDishes = {},
+        const QString& suggestedName = QString());
+    void editComboDialog(const std::string& comboName);
 
     void saveData(const std::filesystem::path& path);
     void loadData(const std::filesystem::path& path);
@@ -99,6 +106,8 @@ private:
         const std::function<void()>& onPlus);
     bool askPerson(const QString& title, QString& surname, QString& name,
         QString& phone, bool phoneEditable);
+    bool askCombo(const QString& title, QString& name,
+        std::vector<std::string>& dishNames, int& discountPercent);
     QColor categoryColor(const std::string& categoryName);
 
     Cafe cafe_;
@@ -126,6 +135,7 @@ private:
     QPushButton* precheckButton_ = nullptr;
     std::string openCategory_;
     std::string infoDish_;
+    bool infoIsCombo_ = false;
 
     QTabWidget* settingsTabs_ = nullptr;
 
@@ -161,6 +171,19 @@ private:
     QTableWidget* openOrdersTable_ = nullptr;
     QTableWidget* closedOrdersTable_ = nullptr;
     QPlainTextEdit* ordersPreview_ = nullptr;
+
+    QLabel* comboNotice_ = nullptr;
+    QLabel* comboSummary_ = nullptr;
+    QLabel* dishPopularityHint_ = nullptr;
+    QLabel* dishPopularityEmpty_ = nullptr;
+    QListWidget* dishPopularityList_ = nullptr;
+    QLabel* comboSuggestionsHint_ = nullptr;
+    QLabel* comboSuggestionsEmpty_ = nullptr;
+    QTableWidget* comboSuggestionsTable_ = nullptr;
+    QPushButton* addComboButton_ = nullptr;
+    QLabel* savedCombosEmpty_ = nullptr;
+    QTableWidget* savedCombosTable_ = nullptr;
+    SalesAnalysis lastAnalysis_;
 
     std::vector<int> colorOrder_;
     std::map<std::string, int> categoryColorIndex_;

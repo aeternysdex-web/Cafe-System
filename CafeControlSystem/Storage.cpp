@@ -15,7 +15,7 @@ void DataStorage::save(const Cafe& cafe, const std::filesystem::path& path) {
         if (!out.is_open())
             throw FileError("Не удалось открыть файл для записи (нет доступа или неверный путь)");
 
-        out << "CAFE_DATA_V2\n";
+        out << "CAFE_DATA\n";
 
         for (const auto& employee : cafe.staff().all()) {
             if (employee->isAdmin()) {
@@ -53,6 +53,16 @@ void DataStorage::save(const Cafe& cafe, const std::filesystem::path& path) {
             }
         }
 
+        for (const auto& combo : cafe.combos().all()) {
+            out << "COMBO|" << combo.name() << "|" << combo.discountPercent() << "|";
+            const auto& names = combo.dishNames();
+            for (std::size_t i = 0; i < names.size(); ++i) {
+                if (i > 0) out << ";";
+                out << names[i];
+            }
+            out << "\n";
+        }
+
         for (const auto& table : cafe.tables().all()) {
             char code = 'F';
             if (table.status() == TableStatus::Unpaid) code = 'U';
@@ -68,7 +78,7 @@ void DataStorage::save(const Cafe& cafe, const std::filesystem::path& path) {
                 << order.comment() << "|" << order.dateTime() << "\n";
             for (const auto& line : order.lines()) {
                 out << "LINE|" << line.dishName() << "|" << formatMoney(line.price()) << "|"
-                    << line.quantity() << "\n";
+                    << line.quantity() << "|" << line.comboName() << "\n";
             }
             };
         for (const auto& order : cafe.openOrders().all()) writeOrder(order);
@@ -152,7 +162,7 @@ void DataStorage::load(Cafe& cafe, const std::filesystem::path& path) {
             if (endSeen) throw ValidationError("после строки END есть лишние данные");
 
             if (!headerSeen) {
-                if (line != "CAFE_DATA_V2")
+                if (line != "CAFE_DATA")
                     throw ValidationError("это не файл данных кафе (неверный заголовок)");
                 headerSeen = true;
                 continue;
@@ -207,6 +217,16 @@ void DataStorage::load(Cafe& cafe, const std::filesystem::path& path) {
                     throw DuplicateError("блюдо «" + dish.name() + "» встречается дважды");
                 category->addDish(dish);
             }
+            else if (tag == "COMBO") {
+                needParts(parts, 4, "COMBO");
+                int discount = parseInt(parts[2], "Скидка комбо");
+                Combo combo(parts[1], split(parts[3], ';'), discount);
+                if (loaded.findCombo(combo.name()) != nullptr)
+                    throw DuplicateError("комбо «" + combo.name() + "» встречается дважды");
+                loaded.validateComboDishes(combo);
+                loaded.ensureComboCategory();
+                loaded.combos_.add(combo);
+            }
             else if (tag == "TABLE") {
                 needParts(parts, 4, "TABLE");
                 Table table(parts[1]);
@@ -239,12 +259,12 @@ void DataStorage::load(Cafe& cafe, const std::filesystem::path& path) {
             }
             else if (tag == "LINE") {
                 if (!pending.active) throw ValidationError("строка LINE стоит до строки ORDER");
-                needParts(parts, 4, "LINE");
+                needParts(parts, 5, "LINE");
                 double price = parseDouble(parts[2], "Цена");
                 int quantity = parseInt(parts[3], "Количество");
                 if (price < 0) throw ValidationError("цена в заказе не может быть отрицательной");
                 if (quantity <= 0) throw ValidationError("количество в заказе должно быть больше нуля");
-                pending.lines.push_back(OrderLine(parts[1], price, quantity));
+                pending.lines.push_back(OrderLine(parts[1], price, quantity, parts[4]));
             }
             else if (tag == "END") {
                 finishOrder();
@@ -283,7 +303,8 @@ void DataStorage::load(Cafe& cafe, const std::filesystem::path& path) {
 
     cafe = loaded;
     Logger::write("Данные загружены из файла: клиентов " + std::to_string(cafe.customers().size()) +
-        ", закрытых заказов " + std::to_string(cafe.history().size()));
+        ", закрытых заказов " + std::to_string(cafe.history().size()) +
+        ", комбо " + std::to_string(cafe.combos().size()));
 }
 
 std::string ReportWriter::buildText(const Cafe& cafe) {

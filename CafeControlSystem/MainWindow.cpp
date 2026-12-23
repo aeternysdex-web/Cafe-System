@@ -35,6 +35,7 @@
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QScrollArea>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTabWidget>
@@ -45,8 +46,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <map>
 #include <random>
 
+#include "Combo.h"
 #include "Logger.h"
 #include "Storage.h"
 #include "Theme.h"
@@ -98,7 +102,12 @@ namespace {
 
     const char* kItemMime = "application/x-qabstractitemmodeldatalist";
 
-    QString dishFromMime(const QMimeData* data) {
+    struct DroppedMenuItem {
+        QString name;
+        bool isCombo = false;
+    };
+
+    DroppedMenuItem dishFromMime(const QMimeData* data) {
         QByteArray encoded = data->data(kItemMime);
         QDataStream stream(&encoded, QIODevice::ReadOnly);
         while (!stream.atEnd()) {
@@ -107,7 +116,9 @@ namespace {
             QMap<int, QVariant> roles;
             stream >> row >> column >> roles;
             QString name = roles.value(Qt::UserRole).toString();
-            if (!name.isEmpty()) return name;
+            if (!name.isEmpty()) {
+                return { name, roles.value(Qt::UserRole + 1).toBool() };
+            }
         }
         return {};
     }
@@ -205,6 +216,7 @@ namespace {
     constexpr int kCustomersTab = 2;
     constexpr int kTablesTab = 3;
     constexpr int kOrdersTab = 4;
+    constexpr int kComboTab = 5;
 
     QFrame* makeTopBar(QPushButton*& backButton, QLabel*& title, const QString& titleText) {
         auto* bar = new QFrame;
@@ -223,7 +235,7 @@ namespace {
 
 class OrderTable : public QTableWidget {
 public:
-    std::function<void(const QString&)> onDishDropped;
+    std::function<void(const QString&, bool)> onItemDropped;
 
     explicit OrderTable(QWidget* parent = nullptr) : QTableWidget(parent) {
         setAcceptDrops(true);
@@ -241,14 +253,14 @@ protected:
         else event->ignore();
     }
     void dropEvent(QDropEvent* event) override {
-        QString name = dishFromMime(event->mimeData());
-        if (name.isEmpty()) {
+        DroppedMenuItem dropped = dishFromMime(event->mimeData());
+        if (dropped.name.isEmpty()) {
             event->ignore();
             return;
         }
         event->setDropAction(Qt::CopyAction);
         event->accept();
-        if (onDishDropped) onDishDropped(name);
+        if (onItemDropped) onItemDropped(dropped.name, dropped.isCombo);
     }
 };
 
@@ -367,6 +379,7 @@ void MainWindow::loadData(const std::filesystem::path& path) {
     openCategory_.clear();
     menuCategory_.clear();
     infoDish_.clear();
+    infoIsCombo_ = false;
     if (orderDishSearch_ != nullptr) {
         orderDishSearch_->blockSignals(true);
         orderDishSearch_->clear();
@@ -507,6 +520,7 @@ void MainWindow::refreshAll() {
     refreshStaff();
     refreshTablesTab();
     refreshOrders();
+    refreshComboTab();
 }
 
 QWidget* MainWindow::buildTablesPage() {
@@ -750,7 +764,7 @@ QWidget* MainWindow::buildOrderPage() {
     auto* leftLayout = new QVBoxLayout(left);
 
     orderDishSearch_ = new QLineEdit;
-    orderDishSearch_->setPlaceholderText("Поиск блюда по названию (по всему меню)");
+    orderDishSearch_->setPlaceholderText("Поиск блюда или комбо по названию (по всему меню)");
     orderDishSearch_->setClearButtonEnabled(true);
     leftLayout->addWidget(orderDishSearch_);
     connect(orderDishSearch_, &QLineEdit::textChanged, this, [this](const QString&) {
@@ -784,7 +798,7 @@ QWidget* MainWindow::buildOrderPage() {
     dishTop->addWidget(categoriesButton);
     dishTop->addWidget(openCategoryLabel_, 1);
     dishLayout->addLayout(dishTop);
-    dishLayout->addWidget(new QLabel("2. Двойной клик или перетащите блюдо в заказ справа:"));
+    dishLayout->addWidget(new QLabel("2. Двойной клик или перетащите позицию в заказ справа:"));
     dishList_ = new QListWidget;
     dishList_->setStyleSheet("QListWidget::item { padding: 6px; }");
     dishList_->setDragEnabled(true);
@@ -810,11 +824,16 @@ QWidget* MainWindow::buildOrderPage() {
         });
     connect(dishList_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         infoDish_ = item->data(Qt::UserRole).toString().toStdString();
-        showDishInfo(infoDish_);
+        infoIsCombo_ = item->data(Qt::UserRole + 1).toBool();
+        showDishInfo(infoDish_, infoIsCombo_);
         });
     connect(dishList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
         std::string name = item->data(Qt::UserRole).toString().toStdString();
-        act([this, name]() { cafe_.addToOrder(name, 1); });
+        bool isCombo = item->data(Qt::UserRole + 1).toBool();
+        act([this, name, isCombo]() {
+            if (isCombo) cafe_.addComboToOrder(name, 1);
+            else cafe_.addToOrder(name, 1);
+            });
         });
     leftLayout->addWidget(cashStack_, 1);
 
@@ -840,7 +859,7 @@ QWidget* MainWindow::buildOrderPage() {
     connect(newCustomerButton, &QPushButton::clicked, this, [this]() { act([this]() { addCustomerToOrder(); }); });
     connect(resetButton, &QPushButton::clicked, this, [this]() { act([this]() { cafe_.clearOrderCustomer(); }); });
 
-    rightLayout->addWidget(new QLabel("Заказ (перетащите сюда блюдо):"));
+    rightLayout->addWidget(new QLabel("Заказ (перетащите сюда блюдо или комбо):"));
     orderTable_ = new OrderTable;
     setupTable(orderTable_, { "Блюдо", "Цена", "Количество", "Сумма", "" });
     orderTable_->setWordWrap(true);
@@ -851,9 +870,12 @@ QWidget* MainWindow::buildOrderPage() {
     orderTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     orderTable_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     orderTable_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    orderTable_->onDishDropped = [this](const QString& name) {
+    orderTable_->onItemDropped = [this](const QString& name, bool isCombo) {
         std::string itemName = name.toStdString();
-        act([this, itemName]() { cafe_.addToOrder(itemName, 1); });
+        act([this, itemName, isCombo]() {
+            if (isCombo) cafe_.addComboToOrder(itemName, 1);
+            else cafe_.addToOrder(itemName, 1);
+            });
         };
     rightLayout->addWidget(orderTable_, 1);
 
@@ -903,6 +925,7 @@ void MainWindow::openOrderFor(const std::string& tableName) {
     cafe_.startOrder(tableName);
     openCategory_.clear();
     infoDish_.clear();
+    infoIsCombo_ = false;
     orderDishSearch_->blockSignals(true);
     orderDishSearch_->clear();
     orderDishSearch_->blockSignals(false);
@@ -915,6 +938,7 @@ void MainWindow::editOrderFor(const std::string& tableName) {
     cafe_.editOrder(tableName);
     openCategory_.clear();
     infoDish_.clear();
+    infoIsCombo_ = false;
     orderDishSearch_->blockSignals(true);
     orderDishSearch_->clear();
     orderDishSearch_->blockSignals(false);
@@ -991,10 +1015,33 @@ void MainWindow::addCustomerToOrder() {
     cafe_.setOrderCustomer(trim(phone.toStdString()));
 }
 
-void MainWindow::showDishInfo(const std::string& name) {
+void MainWindow::showDishInfo(const std::string& name, bool isCombo) {
+    if (isCombo) {
+        const Combo* combo = cafe_.findCombo(name);
+        if (combo == nullptr) {
+            dishInfo_->setText("Нажмите на блюдо или комбо, чтобы увидеть состав.");
+            return;
+        }
+        QStringList parts;
+        for (const std::string& dishName : combo->dishNames()) {
+            const Dish* dish = cafe_.findDish(dishName);
+            QString item = q(dishName).toHtmlEscaped();
+            if (dish != nullptr) item += " (" + q(formatMoney(dish->price())) + ")";
+            parts << item;
+        }
+        QString text = "<b>" + q(combo->name()).toHtmlEscaped() + "</b> · Комбо (скидка " +
+            QString::number(combo->discountPercent()) + "%)";
+        text += "<br>Состав: " + parts.join(", ");
+        text += "<br>Без скидки: " + q(formatMoney(cafe_.comboOriginalPrice(*combo))) +
+            " · Со скидкой: <b>" + q(formatMoney(cafe_.comboFinalPrice(*combo))) + "</b>";
+        text += "<br>Статус: " + q(cafe_.comboStatusText(*combo)).toHtmlEscaped();
+        dishInfo_->setText(text);
+        return;
+    }
+
     const Dish* dish = cafe_.findDish(name);
     if (dish == nullptr) {
-        dishInfo_->setText("Нажмите на блюдо, чтобы увидеть состав.");
+        dishInfo_->setText("Нажмите на блюдо или комбо, чтобы увидеть состав.");
         return;
     }
     QString text = "<b>" + q(dish->name()).toHtmlEscaped() + "</b>";
@@ -1030,6 +1077,7 @@ void MainWindow::refreshOrderPage() {
             later([this, name]() {
                 openCategory_ = name;
                 infoDish_.clear();
+                infoIsCombo_ = false;
                 refreshOrderPage();
                 cashStack_->setCurrentIndex(1);
                 });
@@ -1050,8 +1098,23 @@ void MainWindow::refreshOrderPage() {
         if (dish.isStopped()) text += "   ·   СТОП-ЛИСТ";
         auto* item = new QListWidgetItem(text, dishList_);
         item->setData(Qt::UserRole, q(dish.name()));
+        item->setData(Qt::UserRole + 1, false);
         bool unavailable = dish.isStopped() || (!dish.isMadeToOrder() && dish.portions() == 0);
         if (unavailable) item->setForeground(QBrush(QColor(Theme::textMuted)));
+        };
+    auto addComboItem = [this](const Combo& combo, bool showTag) {
+        double orig = cafe_.comboOriginalPrice(combo);
+        double finalPrice = cafe_.comboFinalPrice(combo);
+        QString text = q(combo.name());
+        if (showTag) text += "  ·  Комбо";
+        text += "\n" + q(formatMoney(finalPrice)) + " (вместо " + q(formatMoney(orig)) +
+            ", -" + QString::number(combo.discountPercent()) + "%)   ·   " + q(combo.dishesText());
+        bool available = cafe_.isComboAvailable(combo);
+        if (!available) text += "   ·   НЕДОСТУПНО";
+        auto* item = new QListWidgetItem(text, dishList_);
+        item->setData(Qt::UserRole, q(combo.name()));
+        item->setData(Qt::UserRole + 1, true);
+        if (!available) item->setForeground(QBrush(QColor(Theme::textMuted)));
         };
 
     QString query = orderDishSearch_->text().trimmed();
@@ -1064,9 +1127,23 @@ void MainWindow::refreshOrderPage() {
                 ++foundCount;
             }
         }
+        for (const auto& combo : cafe_.combos().all()) {
+            if (!q(combo.name()).contains(query, Qt::CaseInsensitive)) continue;
+            addComboItem(combo, true);
+            ++foundCount;
+        }
         openCategoryLabel_->setText("Поиск «" + query + "»: найдено " + QString::number(foundCount));
         openCategoryLabel_->setStyleSheet(Theme::categoryLabelStyle(QColor(Theme::headerBg)));
         cashStack_->setCurrentIndex(1);
+    }
+    else if (openCategory_ == Cafe::COMBO_CATEGORY &&
+        cafe_.categories().findIf([](const Category& c) { return c.name() == Cafe::COMBO_CATEGORY; }) != nullptr) {
+        QColor color = categoryColor(Cafe::COMBO_CATEGORY);
+        openCategoryLabel_->setText(q(Cafe::COMBO_CATEGORY));
+        openCategoryLabel_->setStyleSheet(Theme::categoryLabelStyle(color));
+        for (const auto& combo : cafe_.combos().all()) {
+            addComboItem(combo, false);
+        }
     }
     else {
         const Category* open = cafe_.categories().findIf(
@@ -1084,7 +1161,7 @@ void MainWindow::refreshOrderPage() {
             }
         }
     }
-    showDishInfo(infoDish_);
+    showDishInfo(infoDish_, infoIsCombo_);
 
     if (order.customerPhone().empty()) {
         customerLabel_->setText("Клиент не выбран, скидки нет");
@@ -1094,21 +1171,86 @@ void MainWindow::refreshOrderPage() {
             "), скидка " + std::to_string(order.discountPercent()) + "%"));
     }
 
-    orderTable_->setRowCount(0);
-    orderTable_->setRowCount(static_cast<int>(order.lines().size()));
-    int row = 0;
+    struct DisplayRow {
+        bool isCombo = false;
+        std::string key;
+        QString title;
+        double unitPrice = 0.0;
+        int quantity = 0;
+        double sum = 0.0;
+    };
+    std::vector<DisplayRow> displayRows;
+    std::map<std::string, std::size_t> comboRowIndex;
+    std::map<std::string, std::vector<std::string>> comboDishes;
+
     for (const auto& line : order.lines()) {
-        std::string name = line.dishName();
-        int qty = line.quantity();
-        orderTable_->setItem(row, 0, cell(q(name)));
-        orderTable_->setItem(row, 1, cell(q(formatMoney(line.price())), true));
-        orderTable_->setCellWidget(row, 2, stepper(qty,
-            [this, name]() { cafe_.removeFromOrder(name, 1); },
-            [this, name]() { cafe_.addToOrder(name, 1); }));
-        orderTable_->setItem(row, 3, cell(q(formatMoney(line.sum())), true));
-        orderTable_->setCellWidget(row, 4, rowButtons({
-            { "Убрать", [this, name, qty]() { cafe_.removeFromOrder(name, qty); }, true, true }
-            }));
+        if (!line.isFromCombo()) {
+            displayRows.push_back({
+                false,
+                line.dishName(),
+                q(line.dishName()),
+                line.price(),
+                line.quantity(),
+                line.sum()
+                });
+            continue;
+        }
+        const std::string& combo = line.comboName();
+        auto it = comboRowIndex.find(combo);
+        if (it == comboRowIndex.end()) {
+            comboRowIndex[combo] = displayRows.size();
+            comboDishes[combo].push_back(line.dishName());
+            displayRows.push_back({
+                true,
+                combo,
+                q("Комбо «" + combo + "»\nСостав: " + line.dishName()),
+                0.0,
+                order.comboQuantity(combo),
+                line.sum()
+                });
+        }
+        else {
+            DisplayRow& existing = displayRows[it->second];
+            existing.sum += line.sum();
+            auto& dishes = comboDishes[combo];
+            if (std::find(dishes.begin(), dishes.end(), line.dishName()) == dishes.end()) {
+                dishes.push_back(line.dishName());
+                existing.title += q(", " + line.dishName());
+            }
+        }
+    }
+
+    orderTable_->setRowCount(0);
+    orderTable_->setRowCount(static_cast<int>(displayRows.size()));
+    int row = 0;
+    for (DisplayRow& item : displayRows) {
+        if (item.isCombo && item.quantity > 0) {
+            item.unitPrice = item.sum / item.quantity;
+        }
+        orderTable_->setItem(row, 0, cell(item.title));
+        orderTable_->setItem(row, 1, cell(q(formatMoney(item.unitPrice)), true));
+        if (item.isCombo) {
+            std::string combo = item.key;
+            int qty = item.quantity;
+            orderTable_->setCellWidget(row, 2, stepper(qty,
+                [this, combo]() { cafe_.removeComboFromOrder(combo, 1); },
+                [this, combo]() { cafe_.addComboToOrder(combo, 1); }));
+            orderTable_->setItem(row, 3, cell(q(formatMoney(item.sum)), true));
+            orderTable_->setCellWidget(row, 4, rowButtons({
+                { "Убрать", [this, combo, qty]() { cafe_.removeComboFromOrder(combo, qty); }, true, true }
+                }));
+        }
+        else {
+            std::string name = item.key;
+            int qty = item.quantity;
+            orderTable_->setCellWidget(row, 2, stepper(qty,
+                [this, name]() { cafe_.removeFromOrder(name, 1); },
+                [this, name]() { cafe_.addToOrder(name, 1); }));
+            orderTable_->setItem(row, 3, cell(q(formatMoney(item.sum)), true));
+            orderTable_->setCellWidget(row, 4, rowButtons({
+                { "Убрать", [this, name, qty]() { cafe_.removeFromOrder(name, qty); }, true, true }
+                }));
+        }
         ++row;
     }
 
@@ -1138,6 +1280,7 @@ QWidget* MainWindow::buildSettingsPage() {
     settingsTabs_->addTab(buildCustomersTab(), "Клиенты");
     settingsTabs_->addTab(buildTablesTab(), "Столы");
     settingsTabs_->addTab(buildOrdersTab(), "Заказы");
+    settingsTabs_->addTab(buildComboTab(), "Комбо и аналитика");
     layout->addWidget(settingsTabs_, 1);
     return page;
 }
@@ -1208,7 +1351,7 @@ QWidget* MainWindow::buildMenuTab() {
     titleRow->addWidget(addDishButton_);
     rightLayout->addLayout(titleRow);
     menuSearch_ = new QLineEdit;
-    menuSearch_->setPlaceholderText("Поиск блюда по названию (во всех категориях, включая стоп-лист)");
+    menuSearch_->setPlaceholderText("Поиск блюда или комбо по названию (во всех категориях, включая стоп-лист)");
     menuSearch_->setClearButtonEnabled(true);
     rightLayout->addWidget(menuSearch_);
     connect(menuSearch_, &QLineEdit::textChanged, this, [this](const QString&) { refreshMenu(); });
@@ -1228,6 +1371,8 @@ QWidget* MainWindow::buildMenuTab() {
 
 void MainWindow::addDishDialog() {
     if (menuCategory_.empty()) throw ValidationError("Сначала выберите категорию слева");
+    if (menuCategory_ == Cafe::COMBO_CATEGORY)
+        throw RuleViolationError("Комбо создаются на вкладке «Комбо и аналитика»");
     QString name, unit = "г", ingredients;
     double price = 0.0;
     int portions = 10;
@@ -1269,7 +1414,7 @@ void MainWindow::refreshMenu() {
         menuCategory_ = selected->name();
     }
     if (selected == nullptr) menuCategory_.clear();
-    addDishButton_->setEnabled(admin);
+    addDishButton_->setEnabled(admin && menuCategory_ != Cafe::COMBO_CATEGORY);
 
     menuCategories_->setRowCount(0);
     menuCategories_->setRowCount(static_cast<int>(cafe_.categories().size()));
@@ -1281,12 +1426,16 @@ void MainWindow::refreshMenu() {
         nameItem->setBackground(QBrush(color));
         nameItem->setForeground(QBrush(Theme::textOn(color)));
         menuCategories_->setItem(row, 0, nameItem);
-        menuCategories_->setItem(row, 1, cell(QString::number(static_cast<int>(category.dishes().size())), true));
+        int count = (name == Cafe::COMBO_CATEGORY)
+            ? static_cast<int>(cafe_.combos().size())
+            : static_cast<int>(category.dishes().size());
+        menuCategories_->setItem(row, 1, cell(QString::number(count), true));
+        bool canDelete = admin && !(name == Cafe::COMBO_CATEGORY && !cafe_.combos().empty());
         menuCategories_->setCellWidget(row, 2, rowButtons({
             { "Удалить", [this, name]() {
                 if (!confirm(this, "Удалить категорию «" + q(name) + "» со всеми блюдами?")) return;
                 cafe_.removeCategory(name);
-            }, admin, true }
+            }, canDelete, true }
             }));
         if (name == menuCategory_) menuCategories_->selectRow(row);
         ++row;
@@ -1304,21 +1453,33 @@ void MainWindow::refreshMenu() {
         const Dish* dish;
     };
     std::vector<DishRow> foundDishes;
-    for (const auto& category : cafe_.categories().all()) {
-        if (query.isEmpty() && category.name() != menuCategory_) continue;
-        for (const auto& dish : category.dishes()) {
-            if (!query.isEmpty() && !q(dish.name()).contains(query, Qt::CaseInsensitive)) continue;
-            foundDishes.push_back({ &category, &dish });
-        }
-    }
-    if (!query.isEmpty()) {
-        menuDishesTitle_->setText("Поиск «" + query + "»: найдено " + QString::number(static_cast<int>(foundDishes.size())));
+    std::vector<const Combo*> foundCombos;
+
+    if (query.isEmpty() && menuCategory_ == Cafe::COMBO_CATEGORY) {
+        for (const auto& combo : cafe_.combos().all()) foundCombos.push_back(&combo);
+        menuDishesTitle_->setText("Категория: Комбо (комбо-наборы)");
     }
     else {
-        menuDishesTitle_->setText(q("Категория: " + selected->name()));
+        for (const auto& category : cafe_.categories().all()) {
+            if (query.isEmpty() && category.name() != menuCategory_) continue;
+            for (const auto& dish : category.dishes()) {
+                if (!query.isEmpty() && !q(dish.name()).contains(query, Qt::CaseInsensitive)) continue;
+                foundDishes.push_back({ &category, &dish });
+            }
+        }
+        if (!query.isEmpty()) {
+            for (const auto& combo : cafe_.combos().all()) {
+                if (q(combo.name()).contains(query, Qt::CaseInsensitive)) foundCombos.push_back(&combo);
+            }
+            int totalFound = static_cast<int>(foundDishes.size() + foundCombos.size());
+            menuDishesTitle_->setText("Поиск «" + query + "»: найдено " + QString::number(totalFound));
+        }
+        else {
+            menuDishesTitle_->setText(q("Категория: " + selected->name()));
+        }
     }
 
-    menuDishes_->setRowCount(static_cast<int>(foundDishes.size()));
+    menuDishes_->setRowCount(static_cast<int>(foundDishes.size() + foundCombos.size()));
     row = 0;
     for (const DishRow& item : foundDishes) {
         const Dish& dish = *item.dish;
@@ -1362,6 +1523,40 @@ void MainWindow::refreshMenu() {
             { "Удалить", [this, name]() {
                 if (!confirm(this, "Удалить блюдо «" + q(name) + "»?")) return;
                 cafe_.removeDish(name);
+            }, admin, true }
+            }));
+        ++row;
+    }
+
+    for (const Combo* combo : foundCombos) {
+        std::string name = combo->name();
+        menuDishes_->setItem(row, 0, cell(q(name)));
+        auto* categoryItem = cell(q(Cafe::COMBO_CATEGORY));
+        QColor categoryTone = categoryColor(Cafe::COMBO_CATEGORY);
+        categoryItem->setBackground(QBrush(categoryTone));
+        categoryItem->setForeground(QBrush(Theme::textOn(categoryTone)));
+        menuDishes_->setItem(row, 1, categoryItem);
+        menuDishes_->setItem(row, 2, cell("набор"));
+        menuDishes_->setItem(row, 3, cell(q(formatMoney(cafe_.comboFinalPrice(*combo))), true));
+
+        auto* availItem = cell(cafe_.isComboAvailable(*combo) ? QString("доступно") : QString("нет в наличии"));
+        availItem->setTextAlignment(Qt::AlignCenter);
+        if (!cafe_.isComboAvailable(*combo)) availItem->setForeground(QBrush(QColor(Theme::textMuted)));
+        menuDishes_->setItem(row, 4, availItem);
+
+        auto* dashItem = cell("-");
+        dashItem->setTextAlignment(Qt::AlignCenter);
+        menuDishes_->setItem(row, 5, dashItem);
+
+        QString details = q(combo->dishesText() + " (без скидки " +
+            formatMoney(cafe_.comboOriginalPrice(*combo)) + ", скидка " +
+            std::to_string(combo->discountPercent()) + "%)");
+        menuDishes_->setItem(row, 6, cell(details));
+        menuDishes_->setCellWidget(row, 7, rowButtons({
+            { "Изменить", [this, name]() { editComboDialog(name); }, admin },
+            { "Удалить", [this, name]() {
+                if (!confirm(this, "Удалить комбо «" + q(name) + "»?")) return;
+                cafe_.removeCombo(name);
             }, admin, true }
             }));
         ++row;
@@ -1809,5 +2004,464 @@ void MainWindow::refreshOrders() {
             } }
             }));
         ++row;
+    }
+}
+
+QWidget* MainWindow::buildComboTab() {
+    auto* tab = new QWidget;
+    auto* layout = new QVBoxLayout(tab);
+
+    comboNotice_ = new QLabel("Вы вошли как сотрудник: аналитика и список комбо доступны для просмотра. "
+        "Создавать, изменять и удалять комбо может только администратор.");
+    comboNotice_->setWordWrap(true);
+    comboNotice_->setProperty("role", "notice");
+    layout->addWidget(comboNotice_);
+
+    auto* statsBox = new QGroupBox("Общая статистика");
+    auto* statsLayout = new QVBoxLayout(statsBox);
+    comboSummary_ = new QLabel;
+    comboSummary_->setProperty("role", "summary");
+    statsLayout->addWidget(comboSummary_);
+    layout->addWidget(statsBox);
+
+    auto* mainSplitter = new QSplitter;
+
+    auto* popBox = new QGroupBox("Популярность блюд");
+    auto* popLayout = new QVBoxLayout(popBox);
+    dishPopularityHint_ = new QLabel("Нажмите на блюдо, чтобы увидеть подробную статистику.");
+    dishPopularityHint_->setWordWrap(true);
+    dishPopularityEmpty_ = new QLabel("История завершённых заказов пока пуста. Когда появятся оплаченные чеки, "
+        "здесь появится список продававшихся блюд.");
+    dishPopularityEmpty_->setWordWrap(true);
+    dishPopularityEmpty_->setProperty("role", "info");
+    dishPopularityList_ = new QListWidget;
+    dishPopularityList_->setStyleSheet("QListWidget::item { padding: 8px; }");
+    popLayout->addWidget(dishPopularityHint_);
+    popLayout->addWidget(dishPopularityEmpty_);
+    popLayout->addWidget(dishPopularityList_, 1);
+    mainSplitter->addWidget(popBox);
+
+    connect(dishPopularityList_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        if (item == nullptr) return;
+        std::string dishName = item->data(Qt::UserRole).toString().toStdString();
+        later([this, dishName]() { showDishPopularityInfo(dishName); });
+        });
+
+    auto* rightSplitter = new QSplitter(Qt::Vertical);
+
+    auto* suggestBox = new QGroupBox("Предлагаемые комбо (сочетания из 2–3 блюд)");
+    auto* suggestLayout = new QVBoxLayout(suggestBox);
+    comboSuggestionsHint_ = new QLabel("Нажмите на строку с сочетанием, чтобы открыть подробную информацию и частоту совместных покупок.");
+    comboSuggestionsHint_->setWordWrap(true);
+    suggestLayout->addWidget(comboSuggestionsHint_);
+    comboSuggestionsEmpty_ = new QLabel;
+    comboSuggestionsEmpty_->setWordWrap(true);
+    comboSuggestionsEmpty_->setProperty("role", "info");
+    comboSuggestionsTable_ = new QTableWidget;
+    setupTable(comboSuggestionsTable_, { "Блюда", "Чеков", "Популярность", "Действия" });
+    comboSuggestionsTable_->setWordWrap(true);
+    comboSuggestionsTable_->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    comboSuggestionsTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    comboSuggestionsTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    comboSuggestionsTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    setupActionColumn(comboSuggestionsTable_, 3);
+    suggestLayout->addWidget(comboSuggestionsEmpty_);
+    suggestLayout->addWidget(comboSuggestionsTable_, 1);
+    rightSplitter->addWidget(suggestBox);
+
+    connect(comboSuggestionsTable_, &QTableWidget::cellClicked, this, [this](int row, int column) {
+        if (column == 3) return;
+        later([this, row]() { showSuggestionInfo(row); });
+        });
+
+    auto* savedBox = new QGroupBox("Сохранённые комбо");
+    auto* savedLayout = new QVBoxLayout(savedBox);
+    auto* savedTop = new QHBoxLayout;
+    savedTop->addWidget(new QLabel("Наборы сохраняются в категорию «Комбо» и доступны при оформлении заказа."), 1);
+    addComboButton_ = new QPushButton("+ Создать комбо");
+    addComboButton_->setProperty("primary", true);
+    savedTop->addWidget(addComboButton_);
+    savedLayout->addLayout(savedTop);
+    connect(addComboButton_, &QPushButton::clicked, this, [this]() {
+        act([this]() { createComboDialog(); });
+        });
+
+    savedCombosEmpty_ = new QLabel("Сохранённых комбо-наборов пока нет. Создайте набор из рекомендаций выше или кнопкой «+ Создать комбо».");
+    savedCombosEmpty_->setWordWrap(true);
+    savedCombosEmpty_->setProperty("role", "info");
+    savedCombosTable_ = new QTableWidget;
+    setupTable(savedCombosTable_, { "Название", "Состав", "Без скидки", "Скидка", "Со скидкой", "Действия" });
+    savedCombosTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    savedCombosTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    savedCombosTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    setupActionColumn(savedCombosTable_, 5);
+    savedLayout->addWidget(savedCombosEmpty_);
+    savedLayout->addWidget(savedCombosTable_, 1);
+    rightSplitter->addWidget(savedBox);
+
+    rightSplitter->setStretchFactor(0, 3);
+    rightSplitter->setStretchFactor(1, 2);
+    mainSplitter->addWidget(rightSplitter);
+    mainSplitter->setStretchFactor(0, 1);
+    mainSplitter->setStretchFactor(1, 3);
+    layout->addWidget(mainSplitter, 1);
+
+    return tab;
+}
+
+void MainWindow::showDishPopularityInfo(const std::string& dishName) {
+    const DishPopularity* found = nullptr;
+    for (const DishPopularity& stat : lastAnalysis_.dishPopularity) {
+        if (stat.dishName == dishName) {
+            found = &stat;
+            break;
+        }
+    }
+    if (found == nullptr) return;
+
+    double share = lastAnalysis_.analyzedReceipts > 0
+        ? (100.0 * found->receiptCount / lastAnalysis_.analyzedReceipts)
+        : 0.0;
+
+    QString text = "Блюдо: " + q(found->dishName) + "\n";
+    text += "Продано порций: " + QString::number(found->portionsSold) + "\n";
+    text += "Чеков с этим блюдом: " + QString::number(found->receiptCount) +
+        " из " + QString::number(lastAnalysis_.analyzedReceipts) +
+        " (" + QString::number(share, 'f', 0) + "% всех чеков)\n";
+
+    const Dish* menuDish = cafe_.findDish(dishName);
+    if (menuDish != nullptr) {
+        text += "Текущая цена в меню: " + q(formatMoney(menuDish->price()));
+        if (menuDish->isStopped()) text += " (в стоп-листе)";
+        text += "\n";
+    }
+    else {
+        text += "Статус в меню: удалено из текущего меню\n";
+    }
+
+    QStringList pairs;
+    for (const ComboSuggestion& s : lastAnalysis_.suggestions) {
+        if (std::find(s.dishNames.begin(), s.dishNames.end(), dishName) != s.dishNames.end()) {
+            pairs << "  • " + q(s.dishesText()) + " (" + QString::number(s.coPurchaseCount) + " чек.)";
+            if (pairs.size() >= 4) break;
+        }
+    }
+    if (!pairs.isEmpty()) {
+        text += "\nЧасто заказывают в сочетании:\n" + pairs.join("\n");
+    }
+
+    QMessageBox::information(this, q("Статистика блюда «" + dishName + "»"), text);
+}
+
+void MainWindow::showSuggestionInfo(int index) {
+    if (index < 0 || index >= static_cast<int>(lastAnalysis_.suggestions.size())) return;
+    const ComboSuggestion& s = lastAnalysis_.suggestions[static_cast<std::size_t>(index)];
+
+    double rawSum = 0.0;
+    bool allExist = true;
+    QStringList dishLines;
+    for (const std::string& dishName : s.dishNames) {
+        const Dish* dish = cafe_.findDish(dishName);
+        if (dish != nullptr) {
+            rawSum += dish->price();
+            dishLines << "  • " + q(dishName) + " — " + q(formatMoney(dish->price()));
+        }
+        else {
+            allExist = false;
+            dishLines << "  • " + q(dishName) + " — нет в текущем меню";
+        }
+    }
+
+    double shareAll = lastAnalysis_.analyzedReceipts > 0
+        ? (100.0 * s.coPurchaseCount / lastAnalysis_.analyzedReceipts)
+        : 0.0;
+
+    QString text;
+    text += "Размер набора: " + QString::number(static_cast<int>(s.dishNames.size())) + " блюда\n";
+    text += "Состав:\n" + dishLines.join("\n") + "\n";
+    if (allExist) {
+        text += "Сумма по текущим ценам (без скидки): " + q(formatMoney(rawSum)) + "\n";
+    }
+    text += "\nСовместных покупок: " + QString::number(s.coPurchaseCount) +
+        " из " + QString::number(lastAnalysis_.analyzedReceipts) +
+        " чеков (" + QString::number(shareAll, 'f', 0) + "% всех чеков)\n";
+    text += "Популярность сочетания: " + q(s.popularityLabel) + "\n";
+
+    text += "\nЧастота совместной покупки по каждому блюду:\n";
+    for (const auto& freq : s.dishFrequencies) {
+        text += "  • в " + QString::number(freq.second, 'f', 0) +
+            "% чеков, где брали «" + q(freq.first) + "»\n";
+    }
+
+    QMessageBox::information(this, "Подробнее о предлагаемом комбо", text);
+}
+
+bool MainWindow::askCombo(const QString& title, QString& name,
+    std::vector<std::string>& dishNames, int& discountPercent) {
+    QDialog dialog(this);
+    dialog.setWindowTitle(title);
+    dialog.setMinimumWidth(560);
+    dialog.setMinimumHeight(540);
+
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setSpacing(10);
+
+    auto* nameRow = new QHBoxLayout;
+    auto* nameLabel = new QLabel("Название комбо:", &dialog);
+    nameLabel->setMinimumWidth(130);
+    auto* nameEdit = new QLineEdit(name, &dialog);
+    nameEdit->setPlaceholderText("Введите название комбо, например: Ланч с Цезарем");
+    nameEdit->setMinimumHeight(30);
+    nameRow->addWidget(nameLabel);
+    nameRow->addWidget(nameEdit, 1);
+    layout->addLayout(nameRow);
+
+    auto* discountRow = new QHBoxLayout;
+    auto* discountLabel = new QLabel("Скидка (%):", &dialog);
+    discountLabel->setMinimumWidth(130);
+    auto* discountBox = new QSpinBox(&dialog);
+    discountBox->setRange(0, 99);
+    discountBox->setSuffix("%");
+    discountBox->setValue(discountPercent);
+    discountBox->setMinimumHeight(30);
+    discountBox->setMinimumWidth(100);
+    discountRow->addWidget(discountLabel);
+    discountRow->addWidget(discountBox);
+    discountRow->addStretch(1);
+    layout->addLayout(discountRow);
+
+    QStringList missing;
+    for (const std::string& dishName : dishNames) {
+        if (cafe_.findDish(dishName) == nullptr) missing << q(dishName);
+    }
+    if (!missing.isEmpty()) {
+        auto* warn = new QLabel("Блюда отсутствуют в текущем меню и не включены: " + missing.join(", "));
+        warn->setWordWrap(true);
+        warn->setProperty("role", "warning");
+        layout->addWidget(warn);
+    }
+
+    auto* filterEdit = new QLineEdit(&dialog);
+    filterEdit->setPlaceholderText("Быстрый поиск блюда для состава...");
+    filterEdit->setClearButtonEnabled(true);
+    layout->addWidget(new QLabel("Состав комбо (отметьте минимум 2 блюда, цены актуальные):"));
+    layout->addWidget(filterEdit);
+
+    auto* dishesList = new QListWidget(&dialog);
+    for (const auto& category : cafe_.categories().all()) {
+        if (category.name() == Cafe::COMBO_CATEGORY) continue;
+        for (const auto& dish : category.dishes()) {
+            QString itemText = q(dish.name() + "  —  " + formatMoney(dish.price()) +
+                "  (" + category.name() + ")");
+            auto* item = new QListWidgetItem(itemText, dishesList);
+            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+            bool checked = std::find(dishNames.begin(), dishNames.end(), dish.name()) != dishNames.end();
+            item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+            item->setData(Qt::UserRole, q(dish.name()));
+            item->setData(Qt::UserRole + 1, dish.price());
+        }
+    }
+    layout->addWidget(dishesList, 1);
+
+    connect(filterEdit, &QLineEdit::textChanged, &dialog, [dishesList](const QString& text) {
+        QString query = text.trimmed();
+        for (int i = 0; i < dishesList->count(); ++i) {
+            QListWidgetItem* item = dishesList->item(i);
+            bool visible = query.isEmpty() || item->text().contains(query, Qt::CaseInsensitive);
+            item->setHidden(!visible);
+        }
+        });
+
+    auto* priceCard = new QLabel(&dialog);
+    priceCard->setProperty("role", "totalCard");
+    priceCard->setTextFormat(Qt::RichText);
+    layout->addWidget(priceCard);
+
+    auto updatePrices = [&]() {
+        double rawSum = 0.0;
+        int count = 0;
+        for (int i = 0; i < dishesList->count(); ++i) {
+            QListWidgetItem* item = dishesList->item(i);
+            if (item->checkState() == Qt::Checked) {
+                rawSum += item->data(Qt::UserRole + 1).toDouble();
+                ++count;
+            }
+        }
+        double discounted = std::round(rawSum * (100 - discountBox->value())) / 100.0;
+        priceCard->setText(
+            "<span style='font-size:10pt'>Выбрано блюд: " + QString::number(count) +
+            "&nbsp;&nbsp;&nbsp;&nbsp;Первоначальная стоимость: " + q(formatMoney(rawSum)) +
+            "&nbsp;&nbsp;&nbsp;&nbsp;Скидка: " + QString::number(discountBox->value()) + "%</span><br>" +
+            "<span style='font-size:14pt; font-weight:bold; color:" + QString(Theme::accent) +
+            "'>Итоговая стоимость комбо: " + q(formatMoney(discounted)) + "</span>");
+        };
+    updatePrices();
+    connect(dishesList, &QListWidget::itemChanged, &dialog, [&](QListWidgetItem*) { updatePrices(); });
+    connect(discountBox, qOverload<int>(&QSpinBox::valueChanged), &dialog, [&](int) { updatePrices(); });
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText("Сохранить комбо");
+    buttons->button(QDialogButtonBox::Ok)->setProperty("primary", true);
+    buttons->button(QDialogButtonBox::Cancel)->setText("Отмена");
+    layout->addWidget(buttons);
+
+    nameEdit->setFocus();
+    nameEdit->selectAll();
+
+    std::vector<std::string> selected;
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&]() {
+        if (nameEdit->text().trimmed().isEmpty()) {
+            QMessageBox::warning(&dialog, "Некорректные данные", "Укажите название комбо.");
+            return;
+        }
+        selected.clear();
+        for (int i = 0; i < dishesList->count(); ++i) {
+            QListWidgetItem* item = dishesList->item(i);
+            if (item->checkState() == Qt::Checked) {
+                selected.push_back(item->data(Qt::UserRole).toString().toStdString());
+            }
+        }
+        if (selected.size() < 2) {
+            QMessageBox::warning(&dialog, "Недостаточно блюд", "Выберите не менее 2 блюд для комбо.");
+            return;
+        }
+        dialog.accept();
+        });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    if (dialog.exec() != QDialog::Accepted) return false;
+    name = nameEdit->text();
+    dishNames = selected;
+    discountPercent = discountBox->value();
+    return true;
+}
+
+void MainWindow::createComboDialog(const std::vector<std::string>& initialDishes,
+    const QString& suggestedName) {
+    if (!cafe_.isAdmin())
+        throw AccessDeniedError("Создавать комбо может только администратор");
+
+    QString baseName = suggestedName.isEmpty()
+        ? "Комбо " + QString::number(static_cast<int>(cafe_.combos().size()) + 1)
+        : suggestedName;
+    QString name = baseName;
+    int suffix = 2;
+    while (cafe_.findCombo(name.toStdString()) != nullptr) {
+        name = baseName + " (" + QString::number(suffix++) + ")";
+    }
+
+    std::vector<std::string> dishNames = initialDishes;
+    int discount = 10;
+    if (!askCombo("Создание комбо-набора", name, dishNames, discount)) return;
+    cafe_.addCombo(Combo(name.toStdString(), dishNames, discount));
+}
+
+void MainWindow::editComboDialog(const std::string& comboName) {
+    if (!cafe_.isAdmin())
+        throw AccessDeniedError("Изменять комбо может только администратор");
+
+    const Combo* existing = cafe_.findCombo(comboName);
+    if (existing == nullptr) throw NotFoundError("Комбо «" + comboName + "» не найдено");
+    QString name = q(existing->name());
+    std::vector<std::string> dishNames = existing->dishNames();
+    int discount = existing->discountPercent();
+    if (!askCombo("Редактирование комбо", name, dishNames, discount)) return;
+    cafe_.editCombo(comboName, Combo(name.toStdString(), dishNames, discount));
+}
+
+void MainWindow::refreshComboTab() {
+    bool admin = cafe_.isAdmin();
+    comboNotice_->setVisible(!admin);
+    addComboButton_->setEnabled(admin);
+
+    lastAnalysis_ = cafe_.analyzeSales(2);
+    comboSummary_->setText(
+        "Проанализировано завершённых чеков: " + QString::number(lastAnalysis_.analyzedReceipts) +
+        "     Блюд участвовало в продажах: " + QString::number(lastAnalysis_.participatingDishes) +
+        "     Найдено сочетаний (от 2 чеков): " + QString::number(lastAnalysis_.foundCombinations));
+
+    bool hasDishes = !lastAnalysis_.dishPopularity.empty();
+    dishPopularityHint_->setVisible(hasDishes);
+    dishPopularityEmpty_->setVisible(!hasDishes);
+    dishPopularityList_->setVisible(hasDishes);
+    dishPopularityList_->clear();
+    if (hasDishes) {
+        for (const DishPopularity& item : lastAnalysis_.dishPopularity) {
+            auto* listItem = new QListWidgetItem(q(item.dishName), dishPopularityList_);
+            listItem->setData(Qt::UserRole, q(item.dishName));
+        }
+    }
+
+    bool hasSuggestions = !lastAnalysis_.suggestions.empty();
+    comboSuggestionsHint_->setVisible(hasSuggestions);
+    comboSuggestionsEmpty_->setVisible(!hasSuggestions);
+    comboSuggestionsTable_->setVisible(hasSuggestions);
+    if (!hasSuggestions) {
+        comboSuggestionsEmpty_->setText(
+            lastAnalysis_.analyzedReceipts == 0
+            ? "Недостаточно данных: история завершённых чеков пока пуста."
+            : "Пока не найдено сочетаний из 2–3 блюд, которые встречались вместе хотя бы в 2 завершённых чеках.");
+    }
+    comboSuggestionsTable_->setRowCount(0);
+    if (hasSuggestions) {
+        comboSuggestionsTable_->setRowCount(static_cast<int>(lastAnalysis_.suggestions.size()));
+        int row = 0;
+        for (const ComboSuggestion& s : lastAnalysis_.suggestions) {
+            comboSuggestionsTable_->setItem(row, 0, cell(q(s.dishesText())));
+            comboSuggestionsTable_->setItem(row, 1, cell(QString::number(s.coPurchaseCount), true));
+
+            auto* popItem = cell(q(s.popularityLabel));
+            popItem->setTextAlignment(Qt::AlignCenter);
+            if (s.popularityLabel == "Высокая") {
+                popItem->setBackground(QBrush(QColor(Theme::successBg)));
+                popItem->setForeground(QBrush(QColor(Theme::success)));
+            }
+            else if (s.popularityLabel == "Средняя") {
+                popItem->setBackground(QBrush(QColor(Theme::warningBg)));
+                popItem->setForeground(QBrush(QColor(Theme::warning)));
+            }
+            comboSuggestionsTable_->setItem(row, 2, popItem);
+
+            std::vector<std::string> dishes = s.dishNames;
+            QString suggestedName = "Комбо: " + q(s.dishesText());
+            comboSuggestionsTable_->setCellWidget(row, 3, rowButtons({
+                { "Создать комбо", [this, dishes, suggestedName]() {
+                    createComboDialog(dishes, suggestedName);
+                }, admin, false, true }
+                }));
+            ++row;
+        }
+        comboSuggestionsTable_->resizeColumnToContents(1);
+        comboSuggestionsTable_->resizeColumnToContents(2);
+        comboSuggestionsTable_->resizeColumnToContents(3);
+    }
+
+    bool hasSaved = !cafe_.combos().empty();
+    savedCombosEmpty_->setVisible(!hasSaved);
+    savedCombosTable_->setVisible(hasSaved);
+    savedCombosTable_->setRowCount(0);
+    if (hasSaved) {
+        savedCombosTable_->setRowCount(static_cast<int>(cafe_.combos().size()));
+        int row = 0;
+        for (const Combo& combo : cafe_.combos().all()) {
+            std::string name = combo.name();
+            double orig = cafe_.comboOriginalPrice(combo);
+            double fin = cafe_.comboFinalPrice(combo);
+            savedCombosTable_->setItem(row, 0, cell(q(name)));
+            savedCombosTable_->setItem(row, 1, cell(q(combo.dishesText())));
+            savedCombosTable_->setItem(row, 2, cell(q(formatMoney(orig)), true));
+            savedCombosTable_->setItem(row, 3, cell(QString::number(combo.discountPercent()) + "%", true));
+            savedCombosTable_->setItem(row, 4, cell(q(formatMoney(fin)), true));
+            savedCombosTable_->setCellWidget(row, 5, rowButtons({
+                { "Изменить", [this, name]() { editComboDialog(name); }, admin },
+                { "Удалить", [this, name]() {
+                    if (!confirm(this, "Удалить комбо «" + q(name) + "»?")) return;
+                    cafe_.removeCombo(name);
+                }, admin, true }
+                }));
+            ++row;
+        }
+        savedCombosTable_->resizeColumnToContents(5);
     }
 }

@@ -1,18 +1,22 @@
 #pragma once
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 #include "Menu.h"
 #include "Person.h"
 
 class OrderLine {
 public:
-    OrderLine(const std::string& dishName, double price, int quantity)
-        : dishName_(dishName), price_(price), quantity_(quantity) {}
+    OrderLine(const std::string& dishName, double price, int quantity,
+        const std::string& comboName = "")
+        : dishName_(dishName), price_(price), quantity_(quantity), comboName_(comboName) {}
 
     const std::string& dishName() const { return dishName_; }
     double price() const { return price_; }
     int quantity() const { return quantity_; }
+    const std::string& comboName() const { return comboName_; }
+    bool isFromCombo() const { return !comboName_.empty(); }
     double sum() const { return price_ * quantity_; }
     void addQuantity(int delta) { quantity_ += delta; }
     void setDishName(const std::string& dishName) { dishName_ = dishName; }
@@ -21,6 +25,7 @@ private:
     std::string dishName_;
     double price_;
     int quantity_;
+    std::string comboName_;
 };
 
 class Order {
@@ -42,6 +47,7 @@ public:
     double subtotal() const;
     double discountAmount() const;
     double total() const;
+    int comboQuantity(const std::string& comboName) const;
 
     void setTable(const std::string& tableName) { tableName_ = tableName; }
     void setEmployee(const Employee& employee);
@@ -52,11 +58,16 @@ public:
     void addDish(Dish& dish, int qty);
     void removeDish(Dish& dish, int qty);
     void removeLine(const std::string& dishName, int qty);
+    void addCombo(const std::string& comboName, const std::vector<Dish*>& dishes,
+        int discountPercent, int qty);
+    std::vector<std::pair<std::string, int>> removeCombo(const std::string& comboName, int qty);
+
     void renameDish(const std::string& oldName, const std::string& newName);
     void stampTime();
 
     void canPay() const;
     void pay();
+
     void restore(bool paid, const std::string& tableName,
         const std::string& employeeName, const std::string& employeePhone,
         const std::string& customerName, const std::string& customerPhone,

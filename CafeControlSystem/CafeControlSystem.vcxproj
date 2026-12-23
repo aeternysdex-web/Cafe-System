@@ -12,6 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Cafe.h" />
+    <ClInclude Include="Combo.h" />
     <ClInclude Include="Exceptions.h" />
     <ClInclude Include="Logger.h" />
     <QtMoc Include="MainWindow.h" />
@@ -26,6 +27,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Cafe.cpp" />
+    <ClCompile Include="Combo.cpp" />
     <ClCompile Include="Logger.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="MainWindow.cpp" />

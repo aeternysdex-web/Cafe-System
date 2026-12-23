@@ -1,5 +1,6 @@
 #include "Cafe.h"
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <set>
 #include "Logger.h"
@@ -103,6 +104,10 @@ const Dish* Cafe::findDish(const std::string& dishName) const {
     return nullptr;
 }
 
+const Combo* Cafe::findCombo(const std::string& comboName) const {
+    return combos_.findIf([&](const Combo& c) { return c.name() == comboName; });
+}
+
 const Customer& Cafe::findCustomerByPhonePart(const std::string& query) const {
     std::string clean = trim(query);
     if (clean.empty()) throw ValidationError("Введите телефон клиента");
@@ -117,6 +122,25 @@ Dish& Cafe::getDish(const std::string& dishName) {
     Dish* dish = findDishPtr(dishName);
     if (dish == nullptr) throw NotFoundError("Блюдо «" + dishName + "» не найдено");
     return *dish;
+}
+
+Combo& Cafe::getCombo(const std::string& comboName) {
+    Combo* combo = combos_.findIf([&](const Combo& c) { return c.name() == comboName; });
+    if (combo == nullptr) throw NotFoundError("Комбо «" + comboName + "» не найдено");
+    return *combo;
+}
+
+void Cafe::ensureComboCategory() {
+    if (categories_.findIf([](const Category& c) { return c.name() == COMBO_CATEGORY; }) == nullptr) {
+        categories_.add(Category(COMBO_CATEGORY));
+    }
+}
+
+void Cafe::validateComboDishes(const Combo& combo) const {
+    for (const std::string& dishName : combo.dishNames()) {
+        if (findDish(dishName) == nullptr)
+            throw NotFoundError("Блюдо «" + dishName + "» из комбо не найдено в меню");
+    }
 }
 
 Employee& Cafe::getEmployee(const std::string& phone) {
@@ -143,6 +167,40 @@ void Cafe::resetDraft(const std::string& tableName) {
     current_.setTable(tableName);
 }
 
+double Cafe::comboOriginalPrice(const Combo& combo) const {
+    double sum = 0.0;
+    for (const std::string& dishName : combo.dishNames()) {
+        const Dish* dish = findDish(dishName);
+        if (dish != nullptr) sum += dish->price();
+    }
+    return sum;
+}
+
+double Cafe::comboFinalPrice(const Combo& combo) const {
+    double raw = comboOriginalPrice(combo);
+    return std::round(raw * (100 - combo.discountPercent())) / 100.0;
+}
+
+bool Cafe::isComboAvailable(const Combo& combo) const {
+    for (const std::string& dishName : combo.dishNames()) {
+        const Dish* dish = findDish(dishName);
+        if (dish == nullptr || dish->isStopped()) return false;
+        if (!dish->isMadeToOrder() && dish->portions() <= 0) return false;
+    }
+    return true;
+}
+
+std::string Cafe::comboStatusText(const Combo& combo) const {
+    for (const std::string& dishName : combo.dishNames()) {
+        const Dish* dish = findDish(dishName);
+        if (dish == nullptr) return "блюдо «" + dishName + "» удалено из меню";
+        if (dish->isStopped()) return "«" + dishName + "» в стоп-листе";
+        if (!dish->isMadeToOrder() && dish->portions() <= 0)
+            return "«" + dishName + "» закончилось";
+    }
+    return "доступно к заказу";
+}
+
 void Cafe::selectEmployee(const std::string& phone, const std::string& password) {
     Employee& employee = getEmployee(phone);
     if (employee.isAdmin()) {
@@ -161,6 +219,8 @@ void Cafe::selectEmployee(const std::string& phone, const std::string& password)
 void Cafe::addCategory(const std::string& name) {
     requireAdmin();
     Category category(name);
+    if (category.name() == COMBO_CATEGORY)
+        throw RuleViolationError("Категория «Комбо» создаётся автоматически при добавлении комбо-наборов");
     if (categories_.findIf([&](const Category& c) { return c.name() == category.name(); }))
         throw DuplicateError("Категория «" + category.name() + "» уже есть");
     categories_.add(category);
@@ -169,6 +229,8 @@ void Cafe::addCategory(const std::string& name) {
 
 void Cafe::removeCategory(const std::string& name) {
     requireAdmin();
+    if (name == COMBO_CATEGORY && !combos_.empty())
+        throw RuleViolationError("Нельзя удалить категорию «Комбо», пока есть сохранённые комбо-наборы");
     int index = categories_.indexIf([&](const Category& c) { return c.name() == name; });
     if (index < 0) throw NotFoundError("Категория «" + name + "» не найдена");
     categories_.removeAt(static_cast<std::size_t>(index));
@@ -177,6 +239,8 @@ void Cafe::removeCategory(const std::string& name) {
 
 void Cafe::addDish(const std::string& categoryName, const Dish& dish) {
     requireAdmin();
+    if (categoryName == COMBO_CATEGORY)
+        throw RuleViolationError("В категорию «Комбо» добавляются только комбо-наборы");
     if (findDish(dish.name()) != nullptr)
         throw DuplicateError("Блюдо «" + dish.name() + "» уже есть в меню");
     Category* category = categories_.findIf(
@@ -188,6 +252,13 @@ void Cafe::addDish(const std::string& categoryName, const Dish& dish) {
 
 void Cafe::removeDish(const std::string& dishName) {
     requireAdmin();
+    for (const auto& combo : combos_.all()) {
+        const auto& names = combo.dishNames();
+        if (std::find(names.begin(), names.end(), dishName) != names.end()) {
+            throw RuleViolationError("Блюдо «" + dishName + "» входит в комбо «" + combo.name() +
+                "». Сначала измените или удалите комбо");
+        }
+    }
     for (auto& category : categories_.all()) {
         if (category.removeDish(dishName)) {
             Logger::write("Удалено блюдо «" + dishName + "»");
@@ -208,6 +279,8 @@ void Cafe::editDish(const std::string& oldName, const std::string& newName, doub
         throw DuplicateError("Блюдо «" + updated.name() + "» уже есть в меню");
     dish = updated;
     if (dish.name() != oldName) {
+        for (auto& combo : combos_.all())
+            combo.renameDish(oldName, dish.name());
         for (auto& order : openOrders_.all())
             order.renameDish(oldName, dish.name());
         Logger::write("Изменено блюдо «" + oldName + "» -> «" + dish.name() + "»");
@@ -229,6 +302,43 @@ void Cafe::changeDishPortions(const std::string& dishName, int delta) {
 void Cafe::setDishStopped(const std::string& dishName, bool stopped) {
     getDish(dishName).setStopped(stopped);
     Logger::write(std::string("Блюдо «") + dishName + (stopped ? "» в стоп-листе" : "» убрано из стоп-листа"));
+}
+
+void Cafe::addCombo(const Combo& combo) {
+    requireAdmin();
+    if (findCombo(combo.name()) != nullptr)
+        throw DuplicateError("Комбо «" + combo.name() + "» уже существует");
+    validateComboDishes(combo);
+    ensureComboCategory();
+    combos_.add(combo);
+    Logger::write("Создано комбо «" + combo.name() + "» (" + combo.dishesText() +
+        ", скидка " + std::to_string(combo.discountPercent()) + "%)");
+}
+
+void Cafe::editCombo(const std::string& oldName, const Combo& updated) {
+    requireAdmin();
+    Combo& existing = getCombo(oldName);
+    if (updated.name() != oldName && findCombo(updated.name()) != nullptr)
+        throw DuplicateError("Комбо «" + updated.name() + "» уже существует");
+    validateComboDishes(updated);
+    existing = updated;
+    Logger::write(updated.name() != oldName
+        ? "Изменено комбо «" + oldName + "» -> «" + updated.name() + "»"
+        : "Изменено комбо «" + updated.name() + "»");
+}
+
+void Cafe::removeCombo(const std::string& name) {
+    requireAdmin();
+    int index = combos_.indexIf([&](const Combo& c) { return c.name() == name; });
+    if (index < 0) throw NotFoundError("Комбо «" + name + "» не найдено");
+    combos_.removeAt(static_cast<std::size_t>(index));
+    if (combos_.empty()) {
+        int catIdx = categories_.indexIf([](const Category& c) {
+            return c.name() == COMBO_CATEGORY && c.dishes().empty();
+            });
+        if (catIdx >= 0) categories_.removeAt(static_cast<std::size_t>(catIdx));
+    }
+    Logger::write("Удалено комбо «" + name + "»");
 }
 
 void Cafe::addEmployee(const std::string& surname, const std::string& name, const std::string& phone) {
@@ -349,11 +459,37 @@ void Cafe::removeFromOrder(const std::string& dishName, int qty) {
     else current_.removeLine(dishName, qty);
 }
 
+void Cafe::addComboToOrder(const std::string& comboName, int qty) {
+    requireDraft();
+    const Combo& combo = getCombo(comboName);
+    std::vector<Dish*> dishes;
+    dishes.reserve(combo.dishNames().size());
+    for (const std::string& dishName : combo.dishNames()) {
+        dishes.push_back(&getDish(dishName));
+    }
+    current_.addCombo(combo.name(), dishes, combo.discountPercent(), qty);
+}
+
+void Cafe::removeComboFromOrder(const std::string& comboName, int qty) {
+    requireDraft();
+    auto removed = current_.removeCombo(comboName, qty);
+    for (const auto& item : removed) {
+        Dish* dish = findDishPtr(item.first);
+        if (dish != nullptr) dish->giveBack(item.second);
+    }
+}
+
 void Cafe::clearCurrentOrder() {
     requireDraft();
     std::vector<OrderLine> lines = current_.lines();
     for (const auto& line : lines) {
-        removeFromOrder(line.dishName(), line.quantity());
+        if (line.isFromCombo()) {
+            int comboQty = current_.comboQuantity(line.comboName());
+            if (comboQty > 0) removeComboFromOrder(line.comboName(), comboQty);
+        }
+        else {
+            removeFromOrder(line.dishName(), line.quantity());
+        }
     }
     current_.clearCustomer();
     current_.setComment("");
@@ -398,6 +534,7 @@ bool Cafe::draftChanged() const {
         return true;
     for (std::size_t i = 0; i < original->lines().size(); ++i) {
         if (original->lines()[i].dishName() != current_.lines()[i].dishName() ||
+            original->lines()[i].comboName() != current_.lines()[i].comboName() ||
             original->lines()[i].quantity() != current_.lines()[i].quantity())
             return true;
     }
@@ -529,6 +666,93 @@ void Cafe::moveTable(const std::string& from, const std::string& to) {
     target.restore(source.status(), source.orderNumber());
     source.restore(TableStatus::Free, 0);
     Logger::write("Перенос: «" + from + "» -> «" + to + "»");
+}
+
+SalesAnalysis Cafe::analyzeSales(int minReceipts) const {
+    SalesAnalysis result;
+    const auto& orders = history_.all();
+    result.analyzedReceipts = static_cast<int>(orders.size());
+    if (orders.empty()) return result;
+
+    std::map<std::string, int> portionsByDish;
+    std::map<std::string, int> receiptsByDish;
+    std::map<std::vector<std::string>, int> comboCounts;
+
+    for (const Order& order : orders) {
+        std::set<std::string> uniqueDishes;
+        for (const OrderLine& line : order.lines()) {
+            portionsByDish[line.dishName()] += line.quantity();
+            uniqueDishes.insert(line.dishName());
+        }
+        for (const std::string& dishName : uniqueDishes) {
+            ++receiptsByDish[dishName];
+        }
+        std::vector<std::string> sorted(uniqueDishes.begin(), uniqueDishes.end());
+        for (std::size_t i = 0; i < sorted.size(); ++i) {
+            for (std::size_t j = i + 1; j < sorted.size(); ++j) {
+                ++comboCounts[{ sorted[i], sorted[j] }];
+                for (std::size_t k = j + 1; k < sorted.size(); ++k) {
+                    ++comboCounts[{ sorted[i], sorted[j], sorted[k] }];
+                }
+            }
+        }
+    }
+
+    result.participatingDishes = static_cast<int>(receiptsByDish.size());
+    for (const auto& entry : portionsByDish) {
+        DishPopularity stat;
+        stat.dishName = entry.first;
+        stat.portionsSold = entry.second;
+        stat.receiptCount = receiptsByDish[entry.first];
+        result.dishPopularity.push_back(stat);
+    }
+    std::sort(result.dishPopularity.begin(), result.dishPopularity.end(),
+        [](const DishPopularity& a, const DishPopularity& b) {
+            if (a.receiptCount != b.receiptCount) return a.receiptCount > b.receiptCount;
+            if (a.portionsSold != b.portionsSold) return a.portionsSold > b.portionsSold;
+            return a.dishName < b.dishName;
+        });
+
+    for (const auto& entry : comboCounts) {
+        if (entry.second < minReceipts) continue;
+        ComboSuggestion suggestion;
+        suggestion.dishNames = entry.first;
+        suggestion.coPurchaseCount = entry.second;
+        double freqSum = 0.0;
+        for (const std::string& dishName : entry.first) {
+            int dishReceipts = receiptsByDish[dishName];
+            double freq = dishReceipts > 0 ? (100.0 * entry.second / dishReceipts) : 0.0;
+            suggestion.dishFrequencies.push_back({ dishName, freq });
+            freqSum += freq;
+        }
+        suggestion.averageFrequency = entry.first.empty()
+            ? 0.0
+            : freqSum / static_cast<double>(entry.first.size());
+
+        if (suggestion.averageFrequency >= 60.0 || (entry.second >= 5 && suggestion.averageFrequency >= 40.0)) {
+            suggestion.popularityLabel = "Высокая";
+        }
+        else if (suggestion.averageFrequency >= 35.0 || entry.second >= 3) {
+            suggestion.popularityLabel = "Средняя";
+        }
+        else {
+            suggestion.popularityLabel = "Базовая";
+        }
+        result.suggestions.push_back(suggestion);
+    }
+
+    std::sort(result.suggestions.begin(), result.suggestions.end(),
+        [](const ComboSuggestion& a, const ComboSuggestion& b) {
+            if (a.coPurchaseCount != b.coPurchaseCount) return a.coPurchaseCount > b.coPurchaseCount;
+            if (std::abs(a.averageFrequency - b.averageFrequency) > 0.01)
+                return a.averageFrequency > b.averageFrequency;
+            if (a.dishNames.size() != b.dishNames.size())
+                return a.dishNames.size() < b.dishNames.size();
+            return a.dishNames < b.dishNames;
+        });
+
+    result.foundCombinations = static_cast<int>(result.suggestions.size());
+    return result;
 }
 
 std::vector<const Person*> Cafe::allPeople() const {

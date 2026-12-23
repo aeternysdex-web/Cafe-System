@@ -1,5 +1,9 @@
 #include "Order.h"
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <map>
+#include <set>
 #include "Exceptions.h"
 #include "Utils.h"
 
@@ -18,6 +22,20 @@ double Order::discountAmount() const {
 
 double Order::total() const {
     return subtotal() - discountAmount();
+}
+
+int Order::comboQuantity(const std::string& comboName) const {
+    if (comboName.empty()) return 0;
+    std::map<std::string, int> perDish;
+    for (const auto& line : lines_) {
+        if (line.comboName() == comboName) perDish[line.dishName()] += line.quantity();
+    }
+    if (perDish.empty()) return 0;
+    int minQty = perDish.begin()->second;
+    for (const auto& entry : perDish) {
+        minQty = std::min(minQty, entry.second);
+    }
+    return minQty;
 }
 
 void Order::checkEditable() const {
@@ -61,7 +79,7 @@ void Order::addDish(Dish& dish, int qty) {
     dish.take(qty);
 
     for (auto& line : lines_) {
-        if (line.dishName() == dish.name()) {
+        if (line.dishName() == dish.name() && !line.isFromCombo()) {
             line.addQuantity(qty);
             return;
         }
@@ -74,7 +92,7 @@ void Order::removeDish(Dish& dish, int qty) {
     if (qty <= 0)
         throw ValidationError("Количество должно быть больше нуля");
     for (std::size_t i = 0; i < lines_.size(); ++i) {
-        if (lines_[i].dishName() != dish.name()) continue;
+        if (lines_[i].dishName() != dish.name() || lines_[i].isFromCombo()) continue;
         if (qty > lines_[i].quantity())
             throw RuleViolationError("В заказе только " + std::to_string(lines_[i].quantity()) + " порц.");
         lines_[i].addQuantity(-qty);
@@ -83,7 +101,7 @@ void Order::removeDish(Dish& dish, int qty) {
         dish.giveBack(qty);
         return;
     }
-    throw NotFoundError("Блюда «" + dish.name() + "» нет в заказе");
+    throw NotFoundError("Обычной позиции блюда «" + dish.name() + "» нет в заказе");
 }
 
 void Order::removeLine(const std::string& dishName, int qty) {
@@ -91,7 +109,7 @@ void Order::removeLine(const std::string& dishName, int qty) {
     if (qty <= 0)
         throw ValidationError("Количество должно быть больше нуля");
     for (std::size_t i = 0; i < lines_.size(); ++i) {
-        if (lines_[i].dishName() != dishName) continue;
+        if (lines_[i].dishName() != dishName || lines_[i].isFromCombo()) continue;
         if (qty > lines_[i].quantity())
             throw RuleViolationError("В заказе только " + std::to_string(lines_[i].quantity()) + " порц.");
         lines_[i].addQuantity(-qty);
@@ -100,6 +118,92 @@ void Order::removeLine(const std::string& dishName, int qty) {
         return;
     }
     throw NotFoundError("Блюда «" + dishName + "» нет в заказе");
+}
+
+void Order::addCombo(const std::string& comboName, const std::vector<Dish*>& dishes,
+    int discountPercent, int qty) {
+    checkEditable();
+    if (qty <= 0)
+        throw ValidationError("Количество должно быть больше нуля");
+    if (comboName.empty())
+        throw ValidationError("Название комбо не может быть пустым");
+    if (dishes.size() < 2)
+        throw ValidationError("Комбо должно содержать не менее двух блюд");
+
+    std::map<Dish*, int> needed;
+    for (Dish* dish : dishes) {
+        if (dish == nullptr) throw NotFoundError("Одно из блюд комбо не найдено в меню");
+        needed[dish] += qty;
+    }
+    for (const auto& item : needed)
+        item.first->check(item.second);
+    for (const auto& item : needed)
+        item.first->take(item.second);
+
+    double rawSum = 0.0;
+    for (const Dish* dish : dishes) rawSum += dish->price();
+    double targetTotal = std::round(rawSum * (100 - discountPercent)) / 100.0;
+    double assigned = 0.0;
+
+    for (std::size_t i = 0; i < dishes.size(); ++i) {
+        const Dish& dish = *dishes[i];
+        double unitPrice = 0.0;
+        if (i + 1 == dishes.size()) {
+            unitPrice = std::max(0.0, std::round((targetTotal - assigned) * 100.0) / 100.0);
+        }
+        else {
+            unitPrice = std::round(dish.price() * (100 - discountPercent)) / 100.0;
+            assigned += unitPrice;
+        }
+
+        bool merged = false;
+        for (auto& line : lines_) {
+            if (line.dishName() == dish.name() && line.comboName() == comboName &&
+                std::abs(line.price() - unitPrice) < 0.005) {
+                line.addQuantity(qty);
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) {
+            lines_.push_back(OrderLine(dish.name(), unitPrice, qty, comboName));
+        }
+    }
+}
+
+std::vector<std::pair<std::string, int>> Order::removeCombo(const std::string& comboName, int qty) {
+    checkEditable();
+    if (qty <= 0)
+        throw ValidationError("Количество должно быть больше нуля");
+    int available = comboQuantity(comboName);
+    if (available == 0)
+        throw NotFoundError("Комбо «" + comboName + "» нет в заказе");
+    if (qty > available)
+        throw RuleViolationError("В заказе только " + std::to_string(available) + " наб. комбо");
+
+    std::map<std::string, int> remainingToRemove;
+    for (const auto& line : lines_) {
+        if (line.comboName() == comboName) remainingToRemove[line.dishName()] = qty;
+    }
+
+    for (std::size_t i = lines_.size(); i > 0; --i) {
+        std::size_t idx = i - 1;
+        if (lines_[idx].comboName() != comboName) continue;
+        auto it = remainingToRemove.find(lines_[idx].dishName());
+        if (it == remainingToRemove.end() || it->second <= 0) continue;
+
+        int takeOff = std::min(lines_[idx].quantity(), it->second);
+        lines_[idx].addQuantity(-takeOff);
+        it->second -= takeOff;
+        if (lines_[idx].quantity() == 0)
+            lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(idx));
+    }
+
+    std::vector<std::pair<std::string, int>> removed;
+    for (const auto& entry : remainingToRemove) {
+        removed.push_back({ entry.first, qty });
+    }
+    return removed;
 }
 
 void Order::renameDish(const std::string& oldName, const std::string& newName) {
@@ -168,11 +272,40 @@ std::string toText(const Order& order) {
     text += "Сотрудник: " + (order.employeeName_.empty() ? std::string("-") : order.employeeName_) + "\n";
     text += "Клиент: " + (order.customerName_.empty() ? std::string("-") : order.customerName_) + "\n";
     text += "Блюда:\n";
+    int n = 1;
+    std::set<std::string> printedCombos;
     for (std::size_t i = 0; i < order.lines_.size(); ++i) {
         const auto& line = order.lines_[i];
-        text += "  " + std::to_string(i + 1) + ". " + line.dishName() + "\n" +
-            "       " + std::to_string(line.quantity()) + " x " + formatMoney(line.price()) +
-            " = " + formatMoney(line.sum()) + "\n";
+        if (!line.isFromCombo()) {
+            text += "  " + std::to_string(n++) + ". " + line.dishName() + "\n" +
+                "       " + std::to_string(line.quantity()) + " x " + formatMoney(line.price()) +
+                " = " + formatMoney(line.sum()) + "\n";
+            continue;
+        }
+        const std::string& combo = line.comboName();
+        if (printedCombos.count(combo) > 0) continue;
+        printedCombos.insert(combo);
+
+        double comboSum = 0.0;
+        std::vector<std::string> components;
+        for (std::size_t j = i; j < order.lines_.size(); ++j) {
+            if (order.lines_[j].comboName() != combo) continue;
+            comboSum += order.lines_[j].sum();
+            if (std::find(components.begin(), components.end(), order.lines_[j].dishName()) == components.end()) {
+                components.push_back(order.lines_[j].dishName());
+            }
+        }
+        int comboQty = order.comboQuantity(combo);
+        double unitPrice = comboQty > 0 ? (comboSum / comboQty) : 0.0;
+        std::string compText;
+        for (std::size_t c = 0; c < components.size(); ++c) {
+            if (c > 0) compText += ", ";
+            compText += components[c];
+        }
+        text += "  " + std::to_string(n++) + ". Комбо «" + combo + "»\n" +
+            "       Состав: " + compText + "\n" +
+            "       " + std::to_string(comboQty) + " x " + formatMoney(unitPrice) +
+            " = " + formatMoney(comboSum) + "\n";
     }
     if (!order.comment_.empty())
         text += "Комментарий: " + order.comment_ + "\n";

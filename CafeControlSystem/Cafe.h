@@ -5,6 +5,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "Combo.h"
 #include "Exceptions.h"
 #include "Menu.h"
 #include "Order.h"
@@ -40,11 +41,14 @@ class DataStorage;
 class Cafe {
     friend class DataStorage;
 public:
+    static constexpr const char* COMBO_CATEGORY = "Комбо";
+
     explicit Cafe(bool withDemoData = true);
 
     const Repository<EmployeePtr>& staff() const { return staff_; }
     const Repository<Customer>& customers() const { return customers_; }
     const Repository<Category>& categories() const { return categories_; }
+    const Repository<Combo>& combos() const { return combos_; }
     const Repository<Table>& tables() const { return tables_; }
     const Repository<Order>& history() const { return history_; }
     const Repository<Order>& openOrders() const { return openOrders_; }
@@ -55,7 +59,13 @@ public:
     bool draftChanged() const;
 
     const Dish* findDish(const std::string& dishName) const;
+    const Combo* findCombo(const std::string& comboName) const;
     const Customer& findCustomerByPhonePart(const std::string& query) const;
+    double comboOriginalPrice(const Combo& combo) const;
+    double comboFinalPrice(const Combo& combo) const;
+    bool isComboAvailable(const Combo& combo) const;
+    std::string comboStatusText(const Combo& combo) const;
+    SalesAnalysis analyzeSales(int minReceipts = 2) const;
     ShiftReport makeReport() const;
     std::vector<const Person*> allPeople() const;
     std::set<std::string> allIngredients() const;
@@ -75,6 +85,10 @@ public:
     void changeDishPortions(const std::string& dishName, int delta);
     void setDishStopped(const std::string& dishName, bool stopped);
 
+    void addCombo(const Combo& combo);
+    void editCombo(const std::string& oldName, const Combo& updated);
+    void removeCombo(const std::string& name);
+
     void addEmployee(const std::string& surname, const std::string& name, const std::string& phone);
     void editEmployee(const std::string& phone, const std::string& surname, const std::string& name);
     void removeEmployee(const std::string& phone);
@@ -93,6 +107,8 @@ public:
     void setOrderComment(const std::string& comment);
     void addToOrder(const std::string& dishName, int qty);
     void removeFromOrder(const std::string& dishName, int qty);
+    void addComboToOrder(const std::string& comboName, int qty);
+    void removeComboFromOrder(const std::string& comboName, int qty);
     void clearCurrentOrder();
 
     void startOrder(const std::string& tableName);
@@ -108,6 +124,9 @@ private:
     void requireAdmin() const;
     Dish* findDishPtr(const std::string& dishName);
     Dish& getDish(const std::string& dishName);
+    Combo& getCombo(const std::string& comboName);
+    void ensureComboCategory();
+    void validateComboDishes(const Combo& combo) const;
     Employee& getEmployee(const std::string& phone);
     Customer& getCustomer(const std::string& phone);
     Table& getTable(const std::string& name);
@@ -119,6 +138,7 @@ private:
     Repository<EmployeePtr> staff_;
     Repository<Customer> customers_;
     Repository<Category> categories_;
+    Repository<Combo> combos_;
     Repository<Table> tables_;
     Repository<Order> history_;
     Repository<Order> openOrders_;
