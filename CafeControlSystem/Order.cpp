@@ -2,10 +2,40 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <set>
 #include "Exceptions.h"
 #include "Utils.h"
+
+namespace {
+
+    void appendComboText(std::string& text, int& lineNum, const std::vector<OrderLine>& lines,
+        std::size_t startIndex, const Order& order) {
+        const std::string& combo = lines[startIndex].comboName();
+        double comboSum = 0.0;
+        std::vector<std::string> components;
+        for (std::size_t j = startIndex; j < lines.size(); ++j) {
+            if (lines[j].comboName() != combo) continue;
+            comboSum += lines[j].sum();
+            if (std::find(components.begin(), components.end(), lines[j].dishName()) == components.end()) {
+                components.push_back(lines[j].dishName());
+            }
+        }
+        int comboQty = order.comboQuantity(combo);
+        double unitPrice = comboQty > 0 ? (comboSum / comboQty) : 0.0;
+        std::string compText;
+        for (std::size_t c = 0; c < components.size(); ++c) {
+            if (c > 0) compText += ", ";
+            compText += components[c];
+        }
+        text += "  " + std::to_string(lineNum++) + ". Комбо «" + combo + "»\n" +
+            "       Состав: " + compText + "\n" +
+            "       " + std::to_string(comboQty) + " x " + formatMoney(unitPrice) +
+            " = " + formatMoney(comboSum) + "\n";
+    }
+
+}
 
 Order::Order(int number)
     : number_(number), isPaid_(false), discountPercent_(0) {}
@@ -26,7 +56,7 @@ double Order::total() const {
 
 int Order::comboQuantity(const std::string& comboName) const {
     if (comboName.empty()) return 0;
-    std::map<std::string, int> perDish;
+    std::map<std::string, int, std::less<>> perDish;
     for (const auto& line : lines_) {
         if (line.comboName() == comboName) perDish[line.dishName()] += line.quantity();
     }
@@ -84,7 +114,7 @@ void Order::addDish(Dish& dish, int qty) {
             return;
         }
     }
-    lines_.push_back(OrderLine(dish.name(), dish.price(), qty));
+    lines_.emplace_back(dish.name(), dish.price(), qty);
 }
 
 void Order::removeDish(Dish& dish, int qty) {
@@ -166,7 +196,7 @@ void Order::addCombo(const std::string& comboName, const std::vector<Dish*>& dis
             }
         }
         if (!merged) {
-            lines_.push_back(OrderLine(dish.name(), unitPrice, qty, comboName));
+            lines_.emplace_back(dish.name(), unitPrice, qty, comboName);
         }
     }
 }
@@ -181,7 +211,7 @@ std::vector<std::pair<std::string, int>> Order::removeCombo(const std::string& c
     if (qty > available)
         throw RuleViolationError("В заказе только " + std::to_string(available) + " наб. комбо");
 
-    std::map<std::string, int> remainingToRemove;
+    std::map<std::string, int, std::less<>> remainingToRemove;
     for (const auto& line : lines_) {
         if (line.comboName() == comboName) remainingToRemove[line.dishName()] = qty;
     }
@@ -201,7 +231,7 @@ std::vector<std::pair<std::string, int>> Order::removeCombo(const std::string& c
 
     std::vector<std::pair<std::string, int>> removed;
     for (const auto& entry : remainingToRemove) {
-        removed.push_back({ entry.first, qty });
+        removed.emplace_back(entry.first, qty);
     }
     return removed;
 }
@@ -273,7 +303,7 @@ std::string toText(const Order& order) {
     text += "Клиент: " + (order.customerName_.empty() ? std::string("-") : order.customerName_) + "\n";
     text += "Блюда:\n";
     int n = 1;
-    std::set<std::string> printedCombos;
+    std::set<std::string, std::less<>> printedCombos;
     for (std::size_t i = 0; i < order.lines_.size(); ++i) {
         const auto& line = order.lines_[i];
         if (!line.isFromCombo()) {
@@ -282,30 +312,10 @@ std::string toText(const Order& order) {
                 " = " + formatMoney(line.sum()) + "\n";
             continue;
         }
-        const std::string& combo = line.comboName();
-        if (printedCombos.count(combo) > 0) continue;
-        printedCombos.insert(combo);
-
-        double comboSum = 0.0;
-        std::vector<std::string> components;
-        for (std::size_t j = i; j < order.lines_.size(); ++j) {
-            if (order.lines_[j].comboName() != combo) continue;
-            comboSum += order.lines_[j].sum();
-            if (std::find(components.begin(), components.end(), order.lines_[j].dishName()) == components.end()) {
-                components.push_back(order.lines_[j].dishName());
-            }
+        if (printedCombos.count(line.comboName()) == 0) {
+            printedCombos.insert(line.comboName());
+            appendComboText(text, n, order.lines_, i, order);
         }
-        int comboQty = order.comboQuantity(combo);
-        double unitPrice = comboQty > 0 ? (comboSum / comboQty) : 0.0;
-        std::string compText;
-        for (std::size_t c = 0; c < components.size(); ++c) {
-            if (c > 0) compText += ", ";
-            compText += components[c];
-        }
-        text += "  " + std::to_string(n++) + ". Комбо «" + combo + "»\n" +
-            "       Состав: " + compText + "\n" +
-            "       " + std::to_string(comboQty) + " x " + formatMoney(unitPrice) +
-            " = " + formatMoney(comboSum) + "\n";
     }
     if (!order.comment_.empty())
         text += "Комментарий: " + order.comment_ + "\n";
