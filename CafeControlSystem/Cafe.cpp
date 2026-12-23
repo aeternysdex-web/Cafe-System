@@ -5,7 +5,6 @@
 #include <set>
 #include "Logger.h"
 #include "Utils.h"
-#include <random>
 
 Cafe::Cafe(bool withDemoData)
     : current_(1), draftActive_(false), nextNumber_(1), adminMode_(false) {
@@ -144,9 +143,7 @@ int Cafe::pickRandomColorIndex() const {
     if (candidates.empty()) {
         for (int i = 0; i < 10; ++i) candidates.push_back(i);
     }
-    static std::mt19937 generator(std::random_device{}());
-    std::uniform_int_distribution<std::size_t> dist(0, candidates.size() - 1);
-    return candidates[dist(generator)];
+    return candidates[categories_.size() % candidates.size()];
 }
 
 void Cafe::ensureComboCategory() {
