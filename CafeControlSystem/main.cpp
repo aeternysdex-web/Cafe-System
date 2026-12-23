@@ -1,41 +1,41 @@
 #include <iostream>
-#include <sstream>
-#include "Exceptions.h"
-#include "Menu.h"
-#include "Order.h"
-#include "Person.h"
+#include "Cafe.h"
+#include "Utils.h"
 
 int main() {
-    Dish coffee("Капучино", 4.00, { "эспрессо", "молоко" }, 0, 250, "мл", true);
-    Dish cake("Чизкейк", 7.00, { "сливочный сыр", "печенье" }, 3, 130, "г");
-
-    std::istringstream input("Борщ;9.50;4;0;300;г;0;свёкла,капуста,мясо");
-    Dish borscht("x", 0, {}, 0);
-    input >> borscht;
-    std::cout << "Прочитано из строки: " << borscht << "\n";
-    std::cout << "Кофе дешевле торта: " << (coffee < cake ? "да" : "нет") << "\n\n";
-
-    Employee ivan("Петров", "Иван", "+375291111111");
-    Customer maria("Ким", "Мария", "+375293333333", 480.0);
-
-    Order order(1);
-    order.setTable("Стол 1");
-    order.setEmployee(ivan);
-    order.setCustomer(maria);
-    order += coffee;
-    order += cake;
-    order += cake;
-    order -= cake;
-    order.setComment("без сахара");
-    order.pay();
-
-    std::cout << order << "\n";
+    Cafe cafe;
 
     try {
-        order += coffee;
+        cafe.addTable("Веранда");
     }
-    catch (const RuleViolationError& e) {
-        std::cout << "Защита оплаченного чека сработала: " << e.what() << "\n";
+    catch (const AccessDeniedError& e) {
+        std::cout << "Права проверены: " << e.what() << "\n";
+    }
+
+    cafe.selectEmployee("+375291111111"); // Петров Иван
+
+    cafe.startOrder("Стол 1");
+    cafe.addToOrder("Латте", 2);
+    cafe.addToOrder("Тирамису", 1);
+    cafe.sendPrecheck();
+    cafe.moveTable("Стол 1", "Стол 5");
+    cafe.payTable("Стол 5");
+    cafe.releaseTable("Стол 5");
+
+    cafe.startOrder("");
+    cafe.setOrderCustomer("+375293333333");
+    cafe.addToOrder("Цезарь", 2);
+    cafe.payCurrentOrder();
+
+    ShiftReport report = cafe.makeReport();
+    std::cout << "Чеков закрыто: " << report.receiptCount
+        << ", выручка: " << formatMoney(report.revenue)
+        << ", средний чек: " << formatMoney(report.averageCheck) << "\n";
+    std::cout << "Уникальных ингредиентов в меню (set): " << report.ingredientCount << "\n";
+    std::cout << "Блюд с эспрессо: " << cafe.findDishesByIngredient("эспрессо").size() << "\n";
+
+    for (const Person* person : cafe.allPeople()) {
+        std::cout << *person << "\n";
     }
 
     return 0;

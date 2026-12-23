@@ -45,3 +45,12 @@ void Table::release() {
     status_ = TableStatus::Free;
     orderNumber_ = 0;
 }
+
+void Table::restore(TableStatus status, int orderNumber) {
+    if (status == TableStatus::Free && orderNumber != 0)
+        throw ValidationError("У свободного стола не может быть заказа");
+    if (status != TableStatus::Free && orderNumber <= 0)
+        throw ValidationError("У стола «" + name_ + "» должен быть номер заказа");
+    status_ = status;
+    orderNumber_ = orderNumber;
+}

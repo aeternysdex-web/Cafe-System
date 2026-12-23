@@ -22,7 +22,8 @@ public:
 
     void take(int orderNumber, bool paid); 
     void pay();                            
-    void release();                       
+    void release();          
+    void restore(TableStatus status, int orderNumber);
     friend bool operator==(const Table& a, const Table& b) { return a.name_ == b.name_; }
 
 private:
