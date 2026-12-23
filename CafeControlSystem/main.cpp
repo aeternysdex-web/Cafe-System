@@ -1,48 +1,41 @@
 #include <iostream>
+#include <sstream>
 #include "Exceptions.h"
 #include "Menu.h"
+#include "Order.h"
 #include "Person.h"
-#include "Repository.h"
-#include "Table.h"
 
 int main() {
-    Repository<int> numbers;
-    numbers.add(10);
-    numbers.add(25);
-    std::cout << "Сумма чисел: " << sumBy(numbers.all(), [](int x) { return x; }) << "\n";
+    Dish coffee("Капучино", 4.00, { "эспрессо", "молоко" }, 0, 250, "мл", true);
+    Dish cake("Чизкейк", 7.00, { "сливочный сыр", "печенье" }, 3, 130, "г");
 
-    Repository<Customer> customers;
-    customers.add(Customer("Ким", "Мария", "+375293333333", 480.0));
-    customers.add(Customer("Голякевич", "Катя", "+375333638022", 1100.0));
+    std::istringstream input("Борщ;9.50;4;0;300;г;0;свёкла,капуста,мясо");
+    Dish borscht("x", 0, {}, 0);
+    input >> borscht;
+    std::cout << "Прочитано из строки: " << borscht << "\n";
+    std::cout << "Кофе дешевле торта: " << (coffee < cake ? "да" : "нет") << "\n\n";
 
-    customers.print(std::cout, [](const Customer& c) { return c.describe(); });
+    Employee ivan("Петров", "Иван", "+375291111111");
+    Customer maria("Ким", "Мария", "+375293333333", 480.0);
 
-    int vipCount = countIf(customers.all(), [](const Customer& c) { return c.discountPercent() == 10; });
-    std::cout << "Клиентов со скидкой 10%: " << vipCount << "\n";
+    Order order(1);
+    order.setTable("Стол 1");
+    order.setEmployee(ivan);
+    order.setCustomer(maria);
+    order += coffee;
+    order += cake;
+    order += cake;
+    order -= cake;
+    order.setComment("без сахара");
+    order.pay();
 
-    try {
-        customers.at(10);
-    }
-    catch (const IndexError& e) {
-        std::cout << "Поймана IndexError: " << e.what() << "\n";
-    }
-    catch (const CafeError& e) {
-        std::cout << "Поймана CafeError: " << e.what() << "\n";
-    }
-
-    try {
-        Dish d("Чай", -5.0, {}, 1);
-    }
-    catch (const ValidationError& e) {
-        std::cout << "Поймана ValidationError: " << e.what() << "\n";
-    }
+    std::cout << order << "\n";
 
     try {
-        Table t("Стол 1");
-        t.release();
+        order += coffee;
     }
     catch (const RuleViolationError& e) {
-        std::cout << "Поймана RuleViolationError: " << e.what() << "\n";
+        std::cout << "Защита оплаченного чека сработала: " << e.what() << "\n";
     }
 
     return 0;

@@ -23,6 +23,7 @@ public:
     void take(int orderNumber, bool paid); 
     void pay();                            
     void release();                       
+    friend bool operator==(const Table& a, const Table& b) { return a.name_ == b.name_; }
 
 private:
     std::string name_;
