@@ -49,6 +49,7 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <memory>
 
 #include "Combo.h"
 #include "Logger.h"
@@ -135,7 +136,9 @@ namespace {
         }
     };
 
-    const char* kItemMime = "application/x-qabstractitemmodeldatalist";
+    QString itemMimeType() {
+        return QStringLiteral("application/x-qabstractitemmodeldatalist");
+    }
 
     struct DroppedMenuItem {
         QString name;
@@ -143,7 +146,7 @@ namespace {
     };
 
     DroppedMenuItem dishFromMime(const QMimeData* data) {
-        QByteArray encoded = data->data(kItemMime);
+        QByteArray encoded = data->data(itemMimeType());
         QDataStream stream(&encoded, QIODevice::ReadOnly);
         while (!stream.atEnd()) {
             int row = 0;
@@ -213,22 +216,23 @@ namespace {
         double parsedPrice = 0.0;
         int parsedAmount = 0;
         int parsedPortions = 0;
-        QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&]() {
-            QString priceText = priceEdit->text().trimmed();
-            priceText.replace(',', '.');
-            bool priceOk = false;
-            parsedPrice = priceText.toDouble(&priceOk);
-            bool amountOk = true;
-            parsedAmount = amountEdit->text().isEmpty() ? 0 : amountEdit->text().toInt(&amountOk);
-            bool portionsOk = true;
-            if (portionsEdit != nullptr) {
-                parsedPortions = portionsEdit->text().isEmpty() ? 0 : portionsEdit->text().toInt(&portionsOk);
-            }
-            if (!priceOk || !amountOk || !portionsOk) {
-                QMessageBox::warning(&dialog, "Некорректные данные", "Проверьте цену, вес и остаток: нужны числа.");
-                return;
-            }
-            dialog.accept();
+        QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog,
+            [&dialog, priceEdit, amountEdit, portionsEdit, &parsedPrice, &parsedAmount, &parsedPortions]() {
+                QString priceText = priceEdit->text().trimmed();
+                priceText.replace(',', '.');
+                bool priceOk = false;
+                parsedPrice = priceText.toDouble(&priceOk);
+                bool amountOk = true;
+                parsedAmount = amountEdit->text().isEmpty() ? 0 : amountEdit->text().toInt(&amountOk);
+                bool portionsOk = true;
+                if (portionsEdit != nullptr) {
+                    parsedPortions = portionsEdit->text().isEmpty() ? 0 : portionsEdit->text().toInt(&portionsOk);
+                }
+                if (!priceOk || !amountOk || !portionsOk) {
+                    QMessageBox::warning(&dialog, "Некорректные данные", "Проверьте цену, вес и остаток: нужны числа.");
+                    return;
+                }
+                dialog.accept();
             });
         QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         if (dialog.exec() != QDialog::Accepted) return false;
@@ -280,11 +284,11 @@ public:
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override {
-        if (event->mimeData()->hasFormat(kItemMime)) event->acceptProposedAction();
+        if (event->mimeData()->hasFormat(itemMimeType())) event->acceptProposedAction();
         else event->ignore();
     }
     void dragMoveEvent(QDragMoveEvent* event) override {
-        if (event->mimeData()->hasFormat(kItemMime)) event->acceptProposedAction();
+        if (event->mimeData()->hasFormat(itemMimeType())) event->acceptProposedAction();
         else event->ignore();
     }
     void dropEvent(QDropEvent* event) override {
@@ -328,7 +332,7 @@ MainWindow::MainWindow(QWidget* parent)
 
 QColor MainWindow::categoryColor(const std::string& categoryName) const {
     const Category* category = cafe_.categories().findIf(
-        [&](const Category& c) { return c.name() == categoryName; });
+        [&categoryName](const Category& c) { return c.name() == categoryName; });
     int idx = (category != nullptr && category->colorIndex() >= 0) ? category->colorIndex() : 0;
     return QColor(Theme::categoryPalette[idx % Theme::categoryPaletteSize]);
 }
@@ -417,15 +421,8 @@ void MainWindow::loadData(const std::filesystem::path& path) {
     selectFirstRegularEmployee();
 }
 
-void MainWindow::later(std::function<void()> action) {
-    QTimer::singleShot(0, this, std::move(action));
-}
-
-void MainWindow::act(std::function<void()> action) {
-    later([this, action]() { run(action); });
-}
-
-bool MainWindow::run(const std::function<void()>& action) {
+template <typename Action>
+bool MainWindow::run(const Action& action) {
     bool ok = false;
     try {
         action();
@@ -465,6 +462,14 @@ bool MainWindow::run(const std::function<void()>& action) {
     }
     refreshAll();
     return ok;
+}
+
+void MainWindow::later(std::function<void()> action) {
+    QTimer::singleShot(0, this, std::move(action));
+}
+
+void MainWindow::act(std::function<void()> action) {
+    later([this, action]() { run(action); });
 }
 
 QWidget* MainWindow::rowButtons(const std::vector<RowButton>& buttons) {
@@ -606,7 +611,7 @@ QWidget* MainWindow::buildTablesPage() {
     auto* tablesBox = new QGroupBox("Столы");
     auto* tablesLayout = new QVBoxLayout(tablesBox);
     auto* legend = new QHBoxLayout;
-    auto addLegend = [&](const char* status, const QString& label) {
+    auto addLegend = [&legend](const char* status, const QString& label) {
         auto* mark = new QLabel;
         mark->setProperty("legend", QString::fromLatin1(status));
         legend->addWidget(mark);
@@ -649,7 +654,7 @@ QWidget* MainWindow::buildTablesPage() {
 }
 
 const Order* MainWindow::orderOfTable(const Table& table) const {
-    auto sameNumber = [&](const Order& o) { return o.number() == table.orderNumber(); };
+    auto sameNumber = [&table](const Order& o) { return o.number() == table.orderNumber(); };
     if (table.status() == TableStatus::Unpaid) return cafe_.openOrders().findIf(sameNumber);
     if (table.status() == TableStatus::Occupied) return cafe_.history().findIf(sameNumber);
     return nullptr;
@@ -668,9 +673,8 @@ void MainWindow::refreshTables() {
     employeeBox_->setCurrentIndex(currentIndex);
     employeeBox_->blockSignals(false);
 
-    while (QLayoutItem* item = tablesGrid_->takeAt(0)) {
-        delete item->widget();
-        delete item;
+    while (std::unique_ptr<QLayoutItem> item{ tablesGrid_->takeAt(0) }) {
+        std::unique_ptr<QWidget> widget{ item->widget() };
     }
     const int columns = 3;
     int index = 0;
@@ -728,7 +732,7 @@ void MainWindow::refreshTables() {
 }
 
 void MainWindow::tableClicked(const std::string& tableName) {
-    const Table* table = cafe_.tables().findIf([&](const Table& t) { return t.name() == tableName; });
+    const Table* table = cafe_.tables().findIf([&tableName](const Table& t) { return t.name() == tableName; });
     if (table == nullptr) throw NotFoundError("Стол «" + tableName + "» не найден");
     if (table->isFree()) {
         openOrderFor(tableName);
@@ -744,7 +748,7 @@ void MainWindow::tableClicked(const std::string& tableName) {
 }
 
 void MainWindow::showTableMenu(const std::string& tableName, QWidget* anchor) {
-    const Table* table = cafe_.tables().findIf([&](const Table& t) { return t.name() == tableName; });
+    const Table* table = cafe_.tables().findIf([&tableName](const Table& t) { return t.name() == tableName; });
     if (table == nullptr || table->isFree()) return;
     QMenu menu(this);
     QAction* payAction = nullptr;
@@ -1032,7 +1036,7 @@ void MainWindow::payOrder() {
 
 void MainWindow::chooseEmployee(const std::string& phone) {
     const EmployeePtr* found = cafe_.staff().findIf(
-        [&](const EmployeePtr& e) { return e->phone() == phone; });
+        [&phone](const EmployeePtr& e) { return e->phone() == phone; });
     std::string password;
     if (found != nullptr && (*found)->isAdmin()) {
         bool ok = false;
@@ -1105,9 +1109,8 @@ void MainWindow::refreshOrderPage() {
     precheckButton_->setVisible(!order.tableName().empty());
     precheckButton_->setText(editing ? "Сохранить изменения" : "Пречек");
 
-    while (QLayoutItem* item = categoryGrid_->takeAt(0)) {
-        delete item->widget();
-        delete item;
+    while (std::unique_ptr<QLayoutItem> item{ categoryGrid_->takeAt(0) }) {
+        std::unique_ptr<QWidget> widget{ item->widget() };
     }
     int index = 0;
     for (const auto& category : cafe_.categories().all()) {
@@ -1190,7 +1193,7 @@ void MainWindow::refreshOrderPage() {
     }
     else {
         const Category* open = cafe_.categories().findIf(
-            [&](const Category& c) { return c.name() == openCategory_; });
+            [this](const Category& c) { return c.name() == openCategory_; });
         if (open == nullptr) {
             openCategory_.clear();
             cashStack_->setCurrentIndex(0);
@@ -1455,7 +1458,7 @@ void MainWindow::refreshMenu() {
     addCategoryButton_->setEnabled(admin);
 
     const Category* selected = cafe_.categories().findIf(
-        [&](const Category& c) { return c.name() == menuCategory_; });
+        [this](const Category& c) { return c.name() == menuCategory_; });
     if (selected == nullptr && !cafe_.categories().empty()) {
         selected = &cafe_.categories().all().front();
         menuCategory_ = selected->name();
@@ -1657,7 +1660,7 @@ void MainWindow::addCustomerDialog() {
 
 void MainWindow::editCustomerDialog(const std::string& phone) {
     const Customer* customer = cafe_.customers().findIf(
-        [&](const Customer& c) { return c.phone() == phone; });
+        [&phone](const Customer& c) { return c.phone() == phone; });
     if (customer == nullptr) throw NotFoundError("Клиент с телефоном " + phone + " не найден");
     QString surname = q(customer->surname());
     QString name = q(customer->name());
@@ -1742,7 +1745,7 @@ void MainWindow::addStaffDialog() {
 
 void MainWindow::editStaffDialog(const std::string& phone) {
     const EmployeePtr* found = cafe_.staff().findIf(
-        [&](const EmployeePtr& e) { return e->phone() == phone; });
+        [&phone](const EmployeePtr& e) { return e->phone() == phone; });
     if (found == nullptr) throw NotFoundError("Сотрудник с телефоном " + phone + " не найден");
     QString surname = q((*found)->surname());
     QString name = q((*found)->name());
@@ -1756,7 +1759,7 @@ void MainWindow::refreshStaff() {
     addStaffButton_->setEnabled(admin);
 
     const EmployeePtr* active = cafe_.staff().findIf(
-        [&](const EmployeePtr& e) { return e->phone() == cafe_.activePhone(); });
+        [this](const EmployeePtr& e) { return e->phone() == cafe_.activePhone(); });
     if (active == nullptr) {
         staffInfo_->setText("За кассой никто не выбран");
     }
@@ -1966,7 +1969,7 @@ QWidget* MainWindow::buildOrdersTab() {
 }
 
 void MainWindow::showReceipt(int number) {
-    auto sameNumber = [&](const Order& o) { return o.number() == number; };
+    auto sameNumber = [number](const Order& o) { return o.number() == number; };
     const Order* order = cafe_.openOrders().findIf(sameNumber);
     if (order == nullptr) order = cafe_.history().findIf(sameNumber);
     if (order == nullptr) return;
@@ -2037,7 +2040,7 @@ void MainWindow::refreshOrders() {
             { "Открыть", [this, number]() { showReceipt(number); } },
             { "Сохранить в .txt", [this, number]() {
                 const Order* found = cafe_.history().findIf(
-                    [&](const Order& o) { return o.number() == number; });
+                    [number](const Order& o) { return o.number() == number; });
                 if (found == nullptr) throw NotFoundError("Заказ не найден");
                 QString file = QFileDialog::getSaveFileName(
                     this, "Сохранить чек", QString("chek_%1.txt").arg(number),
@@ -2324,7 +2327,7 @@ bool MainWindow::askCombo(const QString& title, QString& name,
     priceCard->setTextFormat(Qt::RichText);
     layout->addWidget(priceCard);
 
-    auto updatePrices = [&]() {
+    auto updatePrices = [dishesList, discountBox, priceCard]() {
         double rawSum = 0.0;
         int count = 0;
         for (int i = 0; i < dishesList->count(); ++i) {
@@ -2343,8 +2346,8 @@ bool MainWindow::askCombo(const QString& title, QString& name,
             "'>Итоговая стоимость комбо: " + q(formatMoney(discounted)) + "</span>");
         };
     updatePrices();
-    connect(dishesList, &QListWidget::itemChanged, &dialog, [&](QListWidgetItem*) { updatePrices(); });
-    connect(discountBox, qOverload<int>(&QSpinBox::valueChanged), &dialog, [&](int) { updatePrices(); });
+    connect(dishesList, &QListWidget::itemChanged, &dialog, [&updatePrices](QListWidgetItem*) { updatePrices(); });
+    connect(discountBox, qOverload<int>(&QSpinBox::valueChanged), &dialog, [&updatePrices](int) { updatePrices(); });
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText("Сохранить комбо");
@@ -2356,7 +2359,7 @@ bool MainWindow::askCombo(const QString& title, QString& name,
     nameEdit->selectAll();
 
     std::vector<std::string> selected;
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&]() {
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&dialog, nameEdit, dishesList, &selected]() {
         if (nameEdit->text().trimmed().isEmpty()) {
             QMessageBox::warning(&dialog, "Некорректные данные", "Укажите название комбо.");
             return;

@@ -100,7 +100,8 @@ private:
 
     void later(std::function<void()> action);
     void act(std::function<void()> action);
-    bool run(const std::function<void()>& action);
+    template <typename Action>
+    bool run(const Action& action);
     QWidget* rowButtons(const std::vector<RowButton>& buttons);
     QWidget* stepper(int value, const std::function<void()>& onMinus,
         const std::function<void()>& onPlus);
@@ -183,5 +184,4 @@ private:
     QLabel* savedCombosEmpty_ = nullptr;
     QTableWidget* savedCombosTable_ = nullptr;
     SalesAnalysis lastAnalysis_;
-
 };
