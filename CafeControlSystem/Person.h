@@ -25,6 +25,12 @@ public:
         return out << person.type() << ": " << person.describe();
     }
 
+protected:
+    Person(const Person&) = default;
+    Person& operator=(const Person&) = default;
+    Person(Person&&) noexcept = default;
+    Person& operator=(Person&&) noexcept = default;
+
 private:
     std::string surname_;
     std::string name_;
