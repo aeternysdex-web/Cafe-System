@@ -28,6 +28,19 @@ private:
     std::string comboName_;
 };
 
+struct OrderSnapshot {
+    bool paid = false;
+    std::string tableName;
+    std::string employeeName;
+    std::string employeePhone;
+    std::string customerName;
+    std::string customerPhone;
+    int discountPercent = 0;
+    std::string comment;
+    std::string dateTime;
+    std::vector<OrderLine> lines;
+};
+
 class Order {
 public:
     explicit Order(int number = 0);
@@ -67,12 +80,7 @@ public:
 
     void canPay() const;
     void pay();
-
-    void restore(bool paid, const std::string& tableName,
-        const std::string& employeeName, const std::string& employeePhone,
-        const std::string& customerName, const std::string& customerPhone,
-        int discountPercent, const std::string& comment,
-        const std::string& dateTime, const std::vector<OrderLine>& lines);
+    void restore(const OrderSnapshot& data);
 
     Order& operator+=(Dish& dish);
     Order& operator-=(Dish& dish);
@@ -81,23 +89,24 @@ public:
     friend bool operator<(const Order& a, const Order& b) { return a.total() < b.total(); }
 
     friend std::string toText(const Order& order);
-    friend std::ostream& operator<<(std::ostream& out, const Order& order);
+    friend std::ostream& operator<<(std::ostream& out, const Order& order) {
+        return out << toText(order);
+    }
 
 private:
     void checkEditable() const;
 
     int number_;
-    bool isPaid_;
+    bool isPaid_ = false;
     std::string tableName_;
     std::string employeeName_;
     std::string employeePhone_;
     std::string customerName_;
     std::string customerPhone_;
-    int discountPercent_;
+    int discountPercent_ = 0;
     std::string comment_;
     std::string dateTime_;
     std::vector<OrderLine> lines_;
 };
 
 std::string toText(const Order& order);
-std::ostream& operator<<(std::ostream& out, const Order& order);

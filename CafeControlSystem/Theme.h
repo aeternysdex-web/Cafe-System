@@ -6,6 +6,7 @@
 #include <QPalette>
 #include <QString>
 #include <QStyleHints>
+#include <array>
 #include <cmath>
 #include <utility>
 
@@ -18,9 +19,8 @@ namespace Theme {
     inline constexpr const char* chocolateMousse = "#603A2E";
     inline constexpr const char* berryJam = "#7D2333";
 
-
     inline constexpr int categoryPaletteSize = 10;
-    inline constexpr const char* categoryPalette[categoryPaletteSize] = {
+    inline constexpr std::array<const char*, categoryPaletteSize> categoryPalette = {
         "#8296B5", "#B4A0BD", "#E8A98D", "#D97983", "#E8B66F",
         "#9BA98B", "#A6C5B1", "#986B89", "#AD896D", "#D8D58B"
     };
@@ -95,13 +95,13 @@ namespace Theme {
         QColor hoverColor = lightText ? color.darker(112) : color.lighter(108);
         QColor pressedColor = color.darker(125);
         QColor line = color.darker(130);
-        QString border = selected ? QString("3px solid %1").arg(QColor(text).name())
+        QString borderStyle = selected ? QString("3px solid %1").arg(QColor(text).name())
             : QString("1px solid %1").arg(line.name());
         return QString("QPushButton { background: %1; color: %2; border: %6; border-radius: 10px;"
             " font-size: 12pt; font-weight: bold; padding: 18px 10px; text-align: center; }"
             "QPushButton:hover { background: %4; }"
             "QPushButton:pressed { background: %5; }")
-            .arg(color.name(), fore.name(), line.name(), hoverColor.name(), pressedColor.name(), border);
+            .arg(color.name(), fore.name(), line.name(), hoverColor.name(), pressedColor.name(), borderStyle);
     }
 
     inline QString categoryLabelStyle(const QColor& color) {
@@ -225,7 +225,7 @@ QLabel[role="warning"] { background: @warningBg@; color: @warning@; border-radiu
 QLabel[role="error"]   { background: @dangerBg@; color: @danger@; border-radius: 6px; padding: 6px 10px; }
 )QSS");
 
-        const std::pair<const char*, const char*> tokens[] = {
+        static constexpr std::array<std::pair<const char*, const char*>, 39> tokens = { {
             { "@background@", background },{ "@surface@", surface },{ "@topBar@", topBar },{ "@onTopBar@", onTopBar },
             { "@accentHover@", accentHover },{ "@accentPressed@", accentPressed },{ "@accentDisabled@", accentDisabled },
             { "@accent@", accent },{ "@onAccent@", onAccent },{ "@secondary@", secondary },{ "@text@", text },
@@ -237,8 +237,8 @@ QLabel[role="error"]   { background: @dangerBg@; color: @danger@; border-radius:
             { "@tableFreeLine@", tableFreeLine },{ "@tableFree@", tableFree },{ "@tableBusyLine@", tableBusyLine },
             { "@tableBusy@", tableBusy },{ "@tableUnpaidLine@", tableUnpaidLine },{ "@tableUnpaid@", tableUnpaid },
             { "@successBg@", successBg },{ "@success@", success },{ "@warningBg@", warningBg },{ "@warning@", warning },
-            { "@dangerBg@", dangerBg },{ "@dangerLine@", dangerLine },{ "@danger@", danger },
-        };
+            { "@dangerBg@", dangerBg },{ "@dangerLine@", dangerLine },{ "@danger@", danger }
+        } };
         for (const auto& token : tokens)
             css.replace(QLatin1String(token.first), QLatin1String(token.second));
         return css;
@@ -248,7 +248,7 @@ QLabel[role="error"]   { background: @dangerBg@; color: @danger@; border-radius:
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
         app.styleHints()->setColorScheme(Qt::ColorScheme::Light);
 #endif
-        app.setStyle("Fusion");
+        QApplication::setStyle("Fusion");
 
         QPalette palette;
         palette.setColor(QPalette::Window, QColor(background));
@@ -267,7 +267,7 @@ QLabel[role="error"]   { background: @dangerBg@; color: @danger@; border-radius:
         palette.setColor(QPalette::Disabled, QPalette::WindowText, QColor(disabledText));
         palette.setColor(QPalette::Disabled, QPalette::Text, QColor(disabledText));
         palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(disabledText));
-        app.setPalette(palette);
+        QApplication::setPalette(palette);
 
         app.setStyleSheet(styleSheet());
     }

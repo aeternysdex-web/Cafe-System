@@ -20,7 +20,6 @@ public:
     virtual double turnover() const = 0;
 
     friend bool operator==(const Person& a, const Person& b) { return a.phone_ == b.phone_; }
-    friend bool operator!=(const Person& a, const Person& b) { return !(a == b); }
     friend std::ostream& operator<<(std::ostream& out, const Person& person) {
         return out << person.type() << ": " << person.describe();
     }

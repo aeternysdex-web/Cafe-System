@@ -35,15 +35,24 @@ public:
 
     friend bool operator==(const Dish& a, const Dish& b) { return a.name_ == b.name_; }
     friend bool operator<(const Dish& a, const Dish& b) { return a.price_ < b.price_; }
-    friend std::ostream& operator<<(std::ostream& out, const Dish& dish);
-    friend std::istream& operator>>(std::istream& in, Dish& dish);
+    friend std::ostream& operator<<(std::ostream& out, const Dish& dish) {
+        dish.writeTo(out);
+        return out;
+    }
+    friend std::istream& operator>>(std::istream& in, Dish& dish) {
+        dish.readFrom(in);
+        return in;
+    }
 
 private:
+    void writeTo(std::ostream& out) const;
+    void readFrom(std::istream& in);
+
     std::string name_;
     double price_;
     std::vector<std::string> ingredients_;
     int portions_;
-    bool stopped_;
+    bool stopped_ = false;
     int amount_;
     std::string unit_;
     bool madeToOrder_;

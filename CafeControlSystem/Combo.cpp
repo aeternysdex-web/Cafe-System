@@ -58,7 +58,7 @@ std::string ComboSuggestion::frequenciesText() const {
     std::string text;
     for (std::size_t i = 0; i < dishFrequencies.size(); ++i) {
         if (i > 0) text += ", ";
-        int pct = static_cast<int>(std::round(dishFrequencies[i].second));
+        auto pct = static_cast<int>(std::round(dishFrequencies[i].second));
         text += "в " + std::to_string(pct) + "% чеков с «" + dishFrequencies[i].first + "»";
     }
     return text;

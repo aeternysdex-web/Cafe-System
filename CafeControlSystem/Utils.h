@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <stdexcept>
@@ -7,9 +9,9 @@
 #include "Exceptions.h"
 
 inline std::string formatMoney(double value) {
-    char buffer[32];
-    std::snprintf(buffer, sizeof(buffer), "%.2f", value);
-    return buffer;
+    std::array<char, 32> buffer{};
+    std::snprintf(buffer.data(), buffer.size(), "%.2f", value);
+    return buffer.data();
 }
 
 inline std::vector<std::string> split(const std::string& text, char separator) {
@@ -36,16 +38,16 @@ inline std::string trim(const std::string& text) {
 }
 
 inline std::string nowString() {
-    std::time_t now = std::time(nullptr);
+    std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     std::tm local{};
 #ifdef _WIN32
     localtime_s(&local, &now);
 #else
     localtime_r(&now, &local);
 #endif
-    char buffer[32];
-    std::strftime(buffer, sizeof(buffer), "%d.%m.%Y %H:%M", &local);
-    return buffer;
+    std::array<char, 32> buffer{};
+    std::strftime(buffer.data(), buffer.size(), "%d.%m.%Y %H:%M", &local);
+    return buffer.data();
 }
 
 inline bool hasBadChars(const std::string& text) {

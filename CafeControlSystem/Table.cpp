@@ -3,7 +3,7 @@
 #include "Utils.h"
 
 Table::Table(const std::string& name)
-    : name_(trim(name)), status_(TableStatus::Free), orderNumber_(0) {
+    : name_(trim(name)) {
     checkText(name, "Название стола");
 }
 

@@ -1,6 +1,7 @@
 #include "Menu.h"
 #include "Exceptions.h"
 #include "Utils.h"
+#include <algorithm>
 #include <cstddef>
 
 static std::vector<std::string> cleanIngredients(const std::vector<std::string>& list) {
@@ -8,7 +9,7 @@ static std::vector<std::string> cleanIngredients(const std::vector<std::string>&
     for (const auto& item : list) {
         std::string text = trim(item);
         if (text.empty()) continue;
-        if (hasBadChars(text) || text.find(',') != std::string::npos)
+        if (hasBadChars(text) || std::find(text.begin(), text.end(), ',') != text.end())
             throw ValidationError("Ингредиент «" + text + "» содержит запрещённые символы ( | ; , )");
         result.push_back(text);
     }
@@ -22,7 +23,7 @@ static void checkAmount(int amount, const std::string& unit) {
 
 Dish::Dish(const std::string& name, double price, const std::vector<std::string>& ingredients,
     int portions, int amount, const std::string& unit, bool madeToOrder)
-    : name_(trim(name)), price_(price), portions_(portions), stopped_(false),
+    : name_(trim(name)), price_(price), portions_(portions),
     amount_(amount), unit_(unit), madeToOrder_(madeToOrder) {
     checkText(name, "Название блюда");
     if (price < 0) throw ValidationError("Цена не может быть отрицательной");
@@ -98,19 +99,18 @@ std::string Dish::toRecord() const {
     return text;
 }
 
-std::ostream& operator<<(std::ostream& out, const Dish& dish) {
-    out << dish.name_;
-    if (dish.amount_ > 0) out << " " << dish.amountText();
-    out << " - " << formatMoney(dish.price_);
-    if (dish.madeToOrder_) out << " (готовится под заказ";
-    else out << " (осталось " << dish.portions_;
-    out << (dish.stopped_ ? ", в стоп-листе)" : ")");
-    return out;
+void Dish::writeTo(std::ostream& out) const {
+    out << name_;
+    if (amount_ > 0) out << " " << amountText();
+    out << " - " << formatMoney(price_);
+    if (madeToOrder_) out << " (готовится под заказ";
+    else out << " (осталось " << portions_;
+    out << (stopped_ ? ", в стоп-листе)" : ")");
 }
 
-std::istream& operator>>(std::istream& in, Dish& dish) {
+void Dish::readFrom(std::istream& in) {
     std::string line;
-    if (!std::getline(in, line)) return in;
+    if (!std::getline(in, line)) return;
     std::vector<std::string> parts = split(trim(line), ';');
     if (parts.size() != 8)
         throw ValidationError("Блюдо должно быть записано так: название;цена;остаток;стоп(0/1);вес;единица;под заказ(0/1);ингредиенты через запятую");
@@ -121,8 +121,7 @@ std::istream& operator>>(std::istream& in, Dish& dish) {
         throw ValidationError("Признаки «стоп-лист» и «под заказ» должны быть 0 или 1");
     Dish loaded(parts[0], price, split(parts[7], ','), portions, amount, parts[5], parts[6] == "1");
     loaded.stopped_ = (parts[3] == "1");
-    dish = loaded;
-    return in;
+    *this = loaded;
 }
 
 Category::Category(const std::string& name, int colorIndex)

@@ -38,7 +38,7 @@ namespace {
 }
 
 Order::Order(int number)
-    : number_(number), isPaid_(false), discountPercent_(0) {}
+    : number_(number) {}
 
 double Order::subtotal() const {
     double sum = 0;
@@ -262,25 +262,21 @@ void Order::pay() {
     dateTime_ = nowString();
 }
 
-void Order::restore(bool paid, const std::string& tableName,
-    const std::string& employeeName, const std::string& employeePhone,
-    const std::string& customerName, const std::string& customerPhone,
-    int discountPercent, const std::string& comment,
-    const std::string& dateTime, const std::vector<OrderLine>& lines) {
-    if (lines.empty()) throw ValidationError("В заказе №" + std::to_string(number_) + " нет блюд");
-    if (employeePhone.empty()) throw ValidationError("В заказе №" + std::to_string(number_) + " не указан сотрудник");
-    if (discountPercent < 0 || discountPercent > 100)
+void Order::restore(const OrderSnapshot& data) {
+    if (data.lines.empty()) throw ValidationError("В заказе №" + std::to_string(number_) + " нет блюд");
+    if (data.employeePhone.empty()) throw ValidationError("В заказе №" + std::to_string(number_) + " не указан сотрудник");
+    if (data.discountPercent < 0 || data.discountPercent > 100)
         throw ValidationError("Скидка должна быть от 0 до 100%");
-    tableName_ = tableName;
-    employeeName_ = employeeName;
-    employeePhone_ = employeePhone;
-    customerName_ = customerName;
-    customerPhone_ = customerPhone;
-    discountPercent_ = discountPercent;
-    comment_ = comment;
-    dateTime_ = dateTime;
-    lines_ = lines;
-    isPaid_ = paid;
+    tableName_ = data.tableName;
+    employeeName_ = data.employeeName;
+    employeePhone_ = data.employeePhone;
+    customerName_ = data.customerName;
+    customerPhone_ = data.customerPhone;
+    discountPercent_ = data.discountPercent;
+    comment_ = data.comment;
+    dateTime_ = data.dateTime;
+    lines_ = data.lines;
+    isPaid_ = data.paid;
 }
 
 Order& Order::operator+=(Dish& dish) {
@@ -324,8 +320,4 @@ std::string toText(const Order& order) {
         formatMoney(order.discountAmount()) + "\n";
     text += "ИТОГО: " + formatMoney(order.total()) + "\n";
     return text;
-}
-
-std::ostream& operator<<(std::ostream& out, const Order& order) {
-    return out << toText(order);
 }

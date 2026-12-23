@@ -11,23 +11,36 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="AdminTabs.h" />
     <ClInclude Include="Cafe.h" />
+    <ClInclude Include="CafeAnalytics.h" />
     <ClInclude Include="Combo.h" />
+    <ClInclude Include="ComboTab.h" />
     <ClInclude Include="Exceptions.h" />
     <ClInclude Include="Logger.h" />
     <QtMoc Include="MainWindow.h" />
     <ClInclude Include="Menu.h" />
+    <ClInclude Include="MenuCatalog.h" />
+    <ClInclude Include="MenuTab.h" />
     <ClInclude Include="Order.h" />
+    <ClInclude Include="OrderManager.h" />
+    <ClInclude Include="OrderPage.h" />
+    <ClInclude Include="PeopleDirectory.h" />
     <ClInclude Include="Person.h" />
     <ClInclude Include="Repository.h" />
     <ClInclude Include="Storage.h" />
     <ClInclude Include="Table.h" />
+    <ClInclude Include="TablesPage.h" />
     <ClInclude Include="Theme.h" />
+    <ClInclude Include="UiUtils.h" />
     <ClInclude Include="Utils.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="AdminTabs.cpp" />
     <ClCompile Include="Cafe.cpp" />
+    <ClCompile Include="CafeAnalytics.cpp" />
     <ClCompile Include="Combo.cpp" />
+    <ClCompile Include="ComboTab.cpp" />
     <ClCompile Include="Logger.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="MainWindow.cpp">
@@ -37,10 +50,17 @@
       <QtMocFileName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">%(Filename).moc</QtMocFileName>
     </ClCompile>
     <ClCompile Include="Menu.cpp" />
+    <ClCompile Include="MenuCatalog.cpp" />
+    <ClCompile Include="MenuTab.cpp" />
     <ClCompile Include="Order.cpp" />
+    <ClCompile Include="OrderManager.cpp" />
+    <ClCompile Include="OrderPage.cpp" />
+    <ClCompile Include="PeopleDirectory.cpp" />
     <ClCompile Include="Person.cpp" />
     <ClCompile Include="Storage.cpp" />
     <ClCompile Include="Table.cpp" />
+    <ClCompile Include="TablesPage.cpp" />
+    <ClCompile Include="UiUtils.cpp" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <ProjectGuid>{AA449D49-5155-4A1E-AD66-83087A14461E}</ProjectGuid>
