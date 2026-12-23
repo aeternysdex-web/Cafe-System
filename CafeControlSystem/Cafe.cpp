@@ -6,6 +6,77 @@
 #include "Logger.h"
 #include "Utils.h"
 
+namespace {
+
+    void addTriplesFrom(const std::vector<std::string>& sorted, std::size_t first, std::size_t second,
+        std::map<std::vector<std::string>, int>& comboCounts) {
+        for (std::size_t k = second + 1; k < sorted.size(); ++k) {
+            ++comboCounts[{ sorted[first], sorted[second], sorted[k] }];
+        }
+    }
+
+    void addOrderCombinations(const std::vector<std::string>& sorted,
+        std::map<std::vector<std::string>, int>& comboCounts) {
+        for (std::size_t i = 0; i < sorted.size(); ++i) {
+            for (std::size_t j = i + 1; j < sorted.size(); ++j) {
+                ++comboCounts[{ sorted[i], sorted[j] }];
+                addTriplesFrom(sorted, i, j, comboCounts);
+            }
+        }
+    }
+
+    std::vector<DishPopularity> buildDishPopularity(const std::map<std::string, int>& portionsByDish,
+        const std::map<std::string, int>& receiptsByDish) {
+        std::vector<DishPopularity> popularity;
+        for (const auto& entry : portionsByDish) {
+            DishPopularity stat;
+            stat.dishName = entry.first;
+            stat.portionsSold = entry.second;
+            auto it = receiptsByDish.find(entry.first);
+            stat.receiptCount = (it != receiptsByDish.end()) ? it->second : 0;
+            popularity.push_back(stat);
+        }
+        std::sort(popularity.begin(), popularity.end(),
+            [](const DishPopularity& a, const DishPopularity& b) {
+                if (a.receiptCount != b.receiptCount) return a.receiptCount > b.receiptCount;
+                if (a.portionsSold != b.portionsSold) return a.portionsSold > b.portionsSold;
+                return a.dishName < b.dishName;
+            });
+        return popularity;
+    }
+
+    std::string classifyPopularity(int coPurchaseCount, double averageFrequency) {
+        if (averageFrequency >= 60.0 || (coPurchaseCount >= 5 && averageFrequency >= 40.0)) {
+            return "Высокая";
+        }
+        if (averageFrequency >= 35.0 || coPurchaseCount >= 3) {
+            return "Средняя";
+        }
+        return "Базовая";
+    }
+
+    ComboSuggestion buildSuggestion(const std::vector<std::string>& dishNames, int coPurchaseCount,
+        const std::map<std::string, int>& receiptsByDish) {
+        ComboSuggestion suggestion;
+        suggestion.dishNames = dishNames;
+        suggestion.coPurchaseCount = coPurchaseCount;
+        double freqSum = 0.0;
+        for (const std::string& dishName : dishNames) {
+            auto it = receiptsByDish.find(dishName);
+            int dishReceipts = (it != receiptsByDish.end()) ? it->second : 0;
+            double freq = dishReceipts > 0 ? (100.0 * coPurchaseCount / dishReceipts) : 0.0;
+            suggestion.dishFrequencies.push_back({ dishName, freq });
+            freqSum += freq;
+        }
+        suggestion.averageFrequency = dishNames.empty()
+            ? 0.0
+            : freqSum / static_cast<double>(dishNames.size());
+        suggestion.popularityLabel = classifyPopularity(coPurchaseCount, suggestion.averageFrequency);
+        return suggestion;
+    }
+
+}
+
 Cafe::Cafe(bool withDemoData)
     : current_(1), draftActive_(false), nextNumber_(1), adminMode_(false) {
     if (withDemoData) loadDemoData();
@@ -105,13 +176,13 @@ const Dish* Cafe::findDish(const std::string& dishName) const {
 }
 
 const Combo* Cafe::findCombo(const std::string& comboName) const {
-    return combos_.findIf([&](const Combo& c) { return c.name() == comboName; });
+    return combos_.findIf([&comboName](const Combo& c) { return c.name() == comboName; });
 }
 
 const Customer& Cafe::findCustomerByPhonePart(const std::string& query) const {
     std::string clean = trim(query);
     if (clean.empty()) throw ValidationError("Введите телефон клиента");
-    auto matches = [&](const Customer& c) { return c.phone().find(clean) != std::string::npos; };
+    auto matches = [&clean](const Customer& c) { return c.phone().find(clean) != std::string::npos; };
     int matchesCount = countIf(customers_.all(), matches);
     if (matchesCount == 0) throw NotFoundError("Клиент с таким телефоном не найден");
     if (matchesCount > 1) throw ValidationError("Найдено несколько клиентов, введите номер полностью");
@@ -125,7 +196,7 @@ Dish& Cafe::getDish(const std::string& dishName) {
 }
 
 Combo& Cafe::getCombo(const std::string& comboName) {
-    Combo* combo = combos_.findIf([&](const Combo& c) { return c.name() == comboName; });
+    Combo* combo = combos_.findIf([&comboName](const Combo& c) { return c.name() == comboName; });
     if (combo == nullptr) throw NotFoundError("Комбо «" + comboName + "» не найдено");
     return *combo;
 }
@@ -160,19 +231,19 @@ void Cafe::validateComboDishes(const Combo& combo) const {
 }
 
 Employee& Cafe::getEmployee(const std::string& phone) {
-    EmployeePtr* slot = staff_.findIf([&](const EmployeePtr& e) { return e->phone() == phone; });
+    EmployeePtr* slot = staff_.findIf([&phone](const EmployeePtr& e) { return e->phone() == phone; });
     if (slot == nullptr) throw NotFoundError("Сотрудник с телефоном " + phone + " не найден");
     return **slot;
 }
 
 Customer& Cafe::getCustomer(const std::string& phone) {
-    Customer* customer = customers_.findIf([&](const Customer& c) { return c.phone() == phone; });
+    Customer* customer = customers_.findIf([&phone](const Customer& c) { return c.phone() == phone; });
     if (customer == nullptr) throw NotFoundError("Клиент с телефоном " + phone + " не найден");
     return *customer;
 }
 
 Table& Cafe::getTable(const std::string& name) {
-    Table* table = tables_.findIf([&](const Table& t) { return t.name() == name; });
+    Table* table = tables_.findIf([&name](const Table& t) { return t.name() == name; });
     if (table == nullptr) throw NotFoundError("Стол «" + name + "» не найден");
     return *table;
 }
@@ -237,7 +308,7 @@ void Cafe::addCategory(const std::string& name) {
     Category category(name, pickRandomColorIndex());
     if (category.name() == COMBO_CATEGORY)
         throw RuleViolationError("Категория «Комбо» создаётся автоматически при добавлении комбо-наборов");
-    if (categories_.findIf([&](const Category& c) { return c.name() == category.name(); }))
+    if (categories_.findIf([&category](const Category& c) { return c.name() == category.name(); }))
         throw DuplicateError("Категория «" + category.name() + "» уже есть");
     categories_.add(category);
     Logger::write("Добавлена категория «" + category.name() + "»");
@@ -247,7 +318,7 @@ void Cafe::removeCategory(const std::string& name) {
     requireAdmin();
     if (name == COMBO_CATEGORY && !combos_.empty())
         throw RuleViolationError("Нельзя удалить категорию «Комбо», пока есть сохранённые комбо-наборы");
-    int index = categories_.indexIf([&](const Category& c) { return c.name() == name; });
+    int index = categories_.indexIf([&name](const Category& c) { return c.name() == name; });
     if (index < 0) throw NotFoundError("Категория «" + name + "» не найдена");
     categories_.removeAt(static_cast<std::size_t>(index));
     Logger::write("Удалена категория «" + name + "»");
@@ -260,7 +331,7 @@ void Cafe::addDish(const std::string& categoryName, const Dish& dish) {
     if (findDish(dish.name()) != nullptr)
         throw DuplicateError("Блюдо «" + dish.name() + "» уже есть в меню");
     Category* category = categories_.findIf(
-        [&](const Category& c) { return c.name() == categoryName; });
+        [&categoryName](const Category& c) { return c.name() == categoryName; });
     if (category == nullptr) throw NotFoundError("Категория «" + categoryName + "» не найдена");
     category->addDish(dish);
     Logger::write("Добавлено блюдо «" + dish.name() + "»");
@@ -345,7 +416,7 @@ void Cafe::editCombo(const std::string& oldName, const Combo& updated) {
 
 void Cafe::removeCombo(const std::string& name) {
     requireAdmin();
-    int index = combos_.indexIf([&](const Combo& c) { return c.name() == name; });
+    int index = combos_.indexIf([&name](const Combo& c) { return c.name() == name; });
     if (index < 0) throw NotFoundError("Комбо «" + name + "» не найдено");
     combos_.removeAt(static_cast<std::size_t>(index));
     if (combos_.empty()) {
@@ -360,7 +431,7 @@ void Cafe::removeCombo(const std::string& name) {
 void Cafe::addEmployee(const std::string& surname, const std::string& name, const std::string& phone) {
     requireAdmin();
     auto newcomer = std::make_shared<Employee>(surname, name, phone);
-    if (staff_.findIf([&](const EmployeePtr& e) { return *e == *newcomer; }))
+    if (staff_.findIf([&newcomer](const EmployeePtr& e) { return *e == *newcomer; }))
         throw DuplicateError("Сотрудник с таким телефоном уже есть");
     staff_.add(newcomer);
     Logger::write("Добавлен сотрудник " + newcomer->fullName());
@@ -379,11 +450,11 @@ void Cafe::removeEmployee(const std::string& phone) {
     Employee& employee = getEmployee(phone);
     if (employee.isAdmin())
         throw RuleViolationError("Администратора удалить нельзя");
-    if (history_.findIf([&](const Order& o) { return o.employeePhone() == phone; }) ||
-        openOrders_.findIf([&](const Order& o) { return o.employeePhone() == phone; }))
+    if (history_.findIf([&phone](const Order& o) { return o.employeePhone() == phone; }) ||
+        openOrders_.findIf([&phone](const Order& o) { return o.employeePhone() == phone; }))
         throw RuleViolationError("У сотрудника " + employee.fullName() +
             " есть заказы (открытые или оплаченные), удалять его нельзя");
-    int index = staff_.indexIf([&](const EmployeePtr& e) { return e->phone() == phone; });
+    int index = staff_.indexIf([&phone](const EmployeePtr& e) { return e->phone() == phone; });
     if (index < 0) throw NotFoundError("Сотрудник не найден");
     std::string fullName = employee.fullName();
     staff_.removeAt(static_cast<std::size_t>(index));
@@ -393,7 +464,7 @@ void Cafe::removeEmployee(const std::string& phone) {
 void Cafe::addTable(const std::string& name) {
     requireAdmin();
     Table table(name);
-    if (tables_.findIf([&](const Table& t) { return t == table; }))
+    if (tables_.findIf([&table](const Table& t) { return t == table; }))
         throw DuplicateError("Стол «" + table.name() + "» уже есть");
     tables_.add(table);
     Logger::write("Добавлен стол «" + table.name() + "»");
@@ -403,10 +474,10 @@ void Cafe::renameTable(const std::string& oldName, const std::string& newName) {
     requireAdmin();
     Table& table = getTable(oldName);
     Table renamed(newName);
-    if (renamed.name() != oldName && tables_.findIf([&](const Table& t) { return t == renamed; }))
+    if (renamed.name() != oldName && tables_.findIf([&renamed](const Table& t) { return t == renamed; }))
         throw DuplicateError("Стол «" + renamed.name() + "» уже есть");
     table.rename(newName);
-    Order* open = openOrders_.findIf([&](const Order& o) { return o.number() == table.orderNumber(); });
+    Order* open = openOrders_.findIf([&table](const Order& o) { return o.number() == table.orderNumber(); });
     if (table.status() == TableStatus::Unpaid && open != nullptr) open->setTable(table.name());
     Logger::write("Стол «" + oldName + "» переименован в «" + table.name() + "»");
 }
@@ -416,7 +487,7 @@ void Cafe::removeTable(const std::string& name) {
     Table& table = getTable(name);
     if (!table.isFree())
         throw RuleViolationError("Стол «" + name + "» сейчас " + table.statusText() + ", удалять его нельзя");
-    int index = tables_.indexIf([&](const Table& t) { return t == table; });
+    int index = tables_.indexIf([&table](const Table& t) { return t == table; });
     if (index < 0) throw NotFoundError("Стол не найден");
     tables_.removeAt(static_cast<std::size_t>(index));
     Logger::write("Удалён стол «" + name + "»");
@@ -424,7 +495,7 @@ void Cafe::removeTable(const std::string& name) {
 
 void Cafe::addCustomer(const std::string& surname, const std::string& name, const std::string& phone) {
     Customer newcomer(surname, name, phone);
-    if (customers_.findIf([&](const Customer& c) { return c == newcomer; }))
+    if (customers_.findIf([&newcomer](const Customer& c) { return c == newcomer; }))
         throw DuplicateError("Клиент с таким телефоном уже есть");
     customers_.add(newcomer);
     Logger::write("Добавлен клиент " + newcomer.fullName());
@@ -435,7 +506,7 @@ void Cafe::editCustomer(const std::string& oldPhone, const std::string& surname,
     Customer& customer = getCustomer(oldPhone);
     Customer updated(surname, name, newPhone, customer.totalSpent());
     if (updated.phone() != oldPhone &&
-        customers_.findIf([&](const Customer& c) { return c == updated; }))
+        customers_.findIf([&updated](const Customer& c) { return c == updated; }))
         throw DuplicateError("Клиент с таким телефоном уже есть");
     customer = updated;
     if (current_.customerPhone() == oldPhone) current_.setCustomer(customer);
@@ -443,7 +514,7 @@ void Cafe::editCustomer(const std::string& oldPhone, const std::string& surname,
 }
 
 void Cafe::removeCustomer(const std::string& phone) {
-    int index = customers_.indexIf([&](const Customer& c) { return c.phone() == phone; });
+    int index = customers_.indexIf([&phone](const Customer& c) { return c.phone() == phone; });
     if (index < 0) throw NotFoundError("Клиент с телефоном " + phone + " не найден");
     if (current_.customerPhone() == phone) current_.clearCustomer();
     std::string fullName = customers_.at(static_cast<std::size_t>(index)).fullName();
@@ -530,7 +601,7 @@ void Cafe::editOrder(const std::string& tableName) {
     if (table.status() != TableStatus::Unpaid)
         throw RuleViolationError("Править можно только неоплаченный заказ. Стол «" + tableName +
             "» сейчас " + table.statusText());
-    const Order* open = openOrders_.findIf([&](const Order& o) { return o.number() == table.orderNumber(); });
+    const Order* open = openOrders_.findIf([&table](const Order& o) { return o.number() == table.orderNumber(); });
     if (open == nullptr) throw NotFoundError("Открытый заказ стола «" + tableName + "» не найден");
     current_ = *open;
     draftActive_ = true;
@@ -538,7 +609,7 @@ void Cafe::editOrder(const std::string& tableName) {
 
 const Order* Cafe::editedOrder() const {
     if (!draftActive_) return nullptr;
-    return openOrders_.findIf([&](const Order& o) { return o.number() == current_.number(); });
+    return openOrders_.findIf([this](const Order& o) { return o.number() == current_.number(); });
 }
 
 bool Cafe::draftChanged() const {
@@ -580,7 +651,7 @@ void Cafe::sendPrecheck() {
         throw RuleViolationError("Пречек оформляется только для заказа на стол");
     current_.canPay();
     Table& table = getTable(current_.tableName());
-    Order* stored = openOrders_.findIf([&](const Order& o) { return o.number() == current_.number(); });
+    Order* stored = openOrders_.findIf([this](const Order& o) { return o.number() == current_.number(); });
     if (stored != nullptr) {
         if (table.status() != TableStatus::Unpaid || table.orderNumber() != current_.number())
             throw RuleViolationError("Стол «" + table.name() + "» больше не связан с этим заказом");
@@ -603,7 +674,7 @@ void Cafe::registerPayment(const Order& paidOrder) {
     employee.addReceipt(paidOrder.number(), paidOrder.total());
     if (!paidOrder.customerPhone().empty()) {
         Customer* customer = customers_.findIf(
-            [&](const Customer& c) { return c.phone() == paidOrder.customerPhone(); });
+            [&paidOrder](const Customer& c) { return c.phone() == paidOrder.customerPhone(); });
         if (customer != nullptr) customer->addPurchase(paidOrder.total());
     }
     history_.add(paidOrder);
@@ -636,7 +707,7 @@ int Cafe::payCurrentOrder() {
     }
     registerPayment(current_);
     if (editing) {
-        int index = openOrders_.indexIf([&](const Order& o) { return o.number() == number; });
+        int index = openOrders_.indexIf([number](const Order& o) { return o.number() == number; });
         if (index >= 0) openOrders_.removeAt(static_cast<std::size_t>(index));
     }
     else {
@@ -652,7 +723,7 @@ void Cafe::payTable(const std::string& tableName) {
     Table& table = getTable(tableName);
     if (table.status() != TableStatus::Unpaid)
         throw RuleViolationError("За столом «" + tableName + "» нет неоплаченного счёта");
-    int index = openOrders_.indexIf([&](const Order& o) { return o.number() == table.orderNumber(); });
+    int index = openOrders_.indexIf([&table](const Order& o) { return o.number() == table.orderNumber(); });
     if (index < 0) throw NotFoundError("Открытый заказ стола «" + tableName + "» не найден");
     Order order = openOrders_.at(static_cast<std::size_t>(index));
     order.pay();
@@ -676,7 +747,7 @@ void Cafe::moveTable(const std::string& from, const std::string& to) {
     if (!target.isFree())
         throw RuleViolationError("Стол «" + to + "» не свободен (" + target.statusText() + ")");
     if (source.status() == TableStatus::Unpaid) {
-        Order* open = openOrders_.findIf([&](const Order& o) { return o.number() == source.orderNumber(); });
+        Order* open = openOrders_.findIf([&source](const Order& o) { return o.number() == source.orderNumber(); });
         if (open != nullptr) open->setTable(to);
     }
     target.restore(source.status(), source.orderNumber());
@@ -704,57 +775,15 @@ SalesAnalysis Cafe::analyzeSales(int minReceipts) const {
             ++receiptsByDish[dishName];
         }
         std::vector<std::string> sorted(uniqueDishes.begin(), uniqueDishes.end());
-        for (std::size_t i = 0; i < sorted.size(); ++i) {
-            for (std::size_t j = i + 1; j < sorted.size(); ++j) {
-                ++comboCounts[{ sorted[i], sorted[j] }];
-                for (std::size_t k = j + 1; k < sorted.size(); ++k) {
-                    ++comboCounts[{ sorted[i], sorted[j], sorted[k] }];
-                }
-            }
-        }
+        addOrderCombinations(sorted, comboCounts);
     }
 
     result.participatingDishes = static_cast<int>(receiptsByDish.size());
-    for (const auto& entry : portionsByDish) {
-        DishPopularity stat;
-        stat.dishName = entry.first;
-        stat.portionsSold = entry.second;
-        stat.receiptCount = receiptsByDish[entry.first];
-        result.dishPopularity.push_back(stat);
-    }
-    std::sort(result.dishPopularity.begin(), result.dishPopularity.end(),
-        [](const DishPopularity& a, const DishPopularity& b) {
-            if (a.receiptCount != b.receiptCount) return a.receiptCount > b.receiptCount;
-            if (a.portionsSold != b.portionsSold) return a.portionsSold > b.portionsSold;
-            return a.dishName < b.dishName;
-        });
+    result.dishPopularity = buildDishPopularity(portionsByDish, receiptsByDish);
 
     for (const auto& entry : comboCounts) {
         if (entry.second < minReceipts) continue;
-        ComboSuggestion suggestion;
-        suggestion.dishNames = entry.first;
-        suggestion.coPurchaseCount = entry.second;
-        double freqSum = 0.0;
-        for (const std::string& dishName : entry.first) {
-            int dishReceipts = receiptsByDish[dishName];
-            double freq = dishReceipts > 0 ? (100.0 * entry.second / dishReceipts) : 0.0;
-            suggestion.dishFrequencies.push_back({ dishName, freq });
-            freqSum += freq;
-        }
-        suggestion.averageFrequency = entry.first.empty()
-            ? 0.0
-            : freqSum / static_cast<double>(entry.first.size());
-
-        if (suggestion.averageFrequency >= 60.0 || (entry.second >= 5 && suggestion.averageFrequency >= 40.0)) {
-            suggestion.popularityLabel = "Высокая";
-        }
-        else if (suggestion.averageFrequency >= 35.0 || entry.second >= 3) {
-            suggestion.popularityLabel = "Средняя";
-        }
-        else {
-            suggestion.popularityLabel = "Базовая";
-        }
-        result.suggestions.push_back(suggestion);
+        result.suggestions.push_back(buildSuggestion(entry.first, entry.second, receiptsByDish));
     }
 
     std::sort(result.suggestions.begin(), result.suggestions.end(),
@@ -814,7 +843,7 @@ ShiftReport Cafe::makeReport() const {
     }
 
     for (const auto& employee : staff_.all()) {
-        auto isHis = [&](const Order& o) { return o.employeePhone() == employee->phone(); };
+        auto isHis = [&employee](const Order& o) { return o.employeePhone() == employee->phone(); };
         EmployeeStat stat;
         stat.name = employee->fullName();
         stat.receipts = countIf(orders, isHis);
@@ -835,7 +864,7 @@ ShiftReport Cafe::makeReport() const {
     if (report.topDishes.size() > 5) report.topDishes.resize(5);
 
     std::for_each(customers_.all().begin(), customers_.all().end(),
-        [&](const Customer& c) { ++report.customersByDiscount[c.discountPercent()]; });
+        [&report](const Customer& c) { ++report.customersByDiscount[c.discountPercent()]; });
 
     for (const auto& category : categories_.all())
         report.stoppedDishes += static_cast<int>(std::count_if(
