@@ -57,6 +57,11 @@ public:
 
     void canPay() const;
     void pay();
+    void restore(bool paid, const std::string& tableName,
+        const std::string& employeeName, const std::string& employeePhone,
+        const std::string& customerName, const std::string& customerPhone,
+        int discountPercent, const std::string& comment,
+        const std::string& dateTime, const std::vector<OrderLine>& lines);
 
     Order& operator+=(Dish& dish);
     Order& operator-=(Dish& dish);

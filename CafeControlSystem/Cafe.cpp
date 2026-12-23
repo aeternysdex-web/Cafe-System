@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include "Logger.h"
 #include "Utils.h"
 
 Cafe::Cafe(bool withDemoData)
@@ -147,12 +148,14 @@ void Cafe::selectEmployee(const std::string& phone, const std::string& password)
     if (employee.isAdmin()) {
         const Administrator* admin = dynamic_cast<const Administrator*>(&employee);
         if (admin == nullptr || !admin->checkPassword(password)) {
+            Logger::write("Неудачная попытка входа администратора " + employee.fullName());
             throw AccessDeniedError("Неверный пароль администратора");
         }
     }
     current_.setEmployee(employee);
     adminMode_ = employee.isAdmin();
     activePhone_ = phone;
+    Logger::write("За кассой: " + employee.fullName() + (adminMode_ ? " (администратор)" : ""));
 }
 
 void Cafe::addCategory(const std::string& name) {
@@ -161,6 +164,7 @@ void Cafe::addCategory(const std::string& name) {
     if (categories_.findIf([&](const Category& c) { return c.name() == category.name(); }))
         throw DuplicateError("Категория «" + category.name() + "» уже есть");
     categories_.add(category);
+    Logger::write("Добавлена категория «" + category.name() + "»");
 }
 
 void Cafe::removeCategory(const std::string& name) {
@@ -168,6 +172,7 @@ void Cafe::removeCategory(const std::string& name) {
     int index = categories_.indexIf([&](const Category& c) { return c.name() == name; });
     if (index < 0) throw NotFoundError("Категория «" + name + "» не найдена");
     categories_.removeAt(static_cast<std::size_t>(index));
+    Logger::write("Удалена категория «" + name + "»");
 }
 
 void Cafe::addDish(const std::string& categoryName, const Dish& dish) {
@@ -178,12 +183,16 @@ void Cafe::addDish(const std::string& categoryName, const Dish& dish) {
         [&](const Category& c) { return c.name() == categoryName; });
     if (category == nullptr) throw NotFoundError("Категория «" + categoryName + "» не найдена");
     category->addDish(dish);
+    Logger::write("Добавлено блюдо «" + dish.name() + "»");
 }
 
 void Cafe::removeDish(const std::string& dishName) {
     requireAdmin();
     for (auto& category : categories_.all()) {
-        if (category.removeDish(dishName)) return;
+        if (category.removeDish(dishName)) {
+            Logger::write("Удалено блюдо «" + dishName + "»");
+            return;
+        }
     }
     throw NotFoundError("Блюдо «" + dishName + "» не найдено");
 }
@@ -201,6 +210,10 @@ void Cafe::editDish(const std::string& oldName, const std::string& newName, doub
     if (dish.name() != oldName) {
         for (auto& order : openOrders_.all())
             order.renameDish(oldName, dish.name());
+        Logger::write("Изменено блюдо «" + oldName + "» -> «" + dish.name() + "»");
+    }
+    else {
+        Logger::write("Изменено блюдо «" + dish.name() + "»");
     }
 }
 
@@ -215,6 +228,7 @@ void Cafe::changeDishPortions(const std::string& dishName, int delta) {
 
 void Cafe::setDishStopped(const std::string& dishName, bool stopped) {
     getDish(dishName).setStopped(stopped);
+    Logger::write(std::string("Блюдо «") + dishName + (stopped ? "» в стоп-листе" : "» убрано из стоп-листа"));
 }
 
 void Cafe::addEmployee(const std::string& surname, const std::string& name, const std::string& phone) {
@@ -223,6 +237,7 @@ void Cafe::addEmployee(const std::string& surname, const std::string& name, cons
     if (staff_.findIf([&](const EmployeePtr& e) { return *e == *newcomer; }))
         throw DuplicateError("Сотрудник с таким телефоном уже есть");
     staff_.add(newcomer);
+    Logger::write("Добавлен сотрудник " + newcomer->fullName());
 }
 
 void Cafe::editEmployee(const std::string& phone, const std::string& surname, const std::string& name) {
@@ -230,6 +245,7 @@ void Cafe::editEmployee(const std::string& phone, const std::string& surname, co
     Employee& employee = getEmployee(phone);
     employee.setName(surname, name);
     if (current_.employeePhone() == phone) current_.setEmployee(employee);
+    Logger::write("Изменён сотрудник " + employee.fullName());
 }
 
 void Cafe::removeEmployee(const std::string& phone) {
@@ -243,7 +259,9 @@ void Cafe::removeEmployee(const std::string& phone) {
             " есть заказы (открытые или оплаченные), удалять его нельзя");
     int index = staff_.indexIf([&](const EmployeePtr& e) { return e->phone() == phone; });
     if (index < 0) throw NotFoundError("Сотрудник не найден");
+    std::string fullName = employee.fullName();
     staff_.removeAt(static_cast<std::size_t>(index));
+    Logger::write("Удалён сотрудник " + fullName);
 }
 
 void Cafe::addTable(const std::string& name) {
@@ -252,6 +270,7 @@ void Cafe::addTable(const std::string& name) {
     if (tables_.findIf([&](const Table& t) { return t == table; }))
         throw DuplicateError("Стол «" + table.name() + "» уже есть");
     tables_.add(table);
+    Logger::write("Добавлен стол «" + table.name() + "»");
 }
 
 void Cafe::renameTable(const std::string& oldName, const std::string& newName) {
@@ -263,6 +282,7 @@ void Cafe::renameTable(const std::string& oldName, const std::string& newName) {
     table.rename(newName);
     Order* open = openOrders_.findIf([&](const Order& o) { return o.number() == table.orderNumber(); });
     if (table.status() == TableStatus::Unpaid && open != nullptr) open->setTable(table.name());
+    Logger::write("Стол «" + oldName + "» переименован в «" + table.name() + "»");
 }
 
 void Cafe::removeTable(const std::string& name) {
@@ -273,6 +293,7 @@ void Cafe::removeTable(const std::string& name) {
     int index = tables_.indexIf([&](const Table& t) { return t == table; });
     if (index < 0) throw NotFoundError("Стол не найден");
     tables_.removeAt(static_cast<std::size_t>(index));
+    Logger::write("Удалён стол «" + name + "»");
 }
 
 void Cafe::addCustomer(const std::string& surname, const std::string& name, const std::string& phone) {
@@ -280,6 +301,7 @@ void Cafe::addCustomer(const std::string& surname, const std::string& name, cons
     if (customers_.findIf([&](const Customer& c) { return c == newcomer; }))
         throw DuplicateError("Клиент с таким телефоном уже есть");
     customers_.add(newcomer);
+    Logger::write("Добавлен клиент " + newcomer.fullName());
 }
 
 void Cafe::editCustomer(const std::string& oldPhone, const std::string& surname,
@@ -291,13 +313,16 @@ void Cafe::editCustomer(const std::string& oldPhone, const std::string& surname,
         throw DuplicateError("Клиент с таким телефоном уже есть");
     customer = updated;
     if (current_.customerPhone() == oldPhone) current_.setCustomer(customer);
+    Logger::write("Изменён клиент " + customer.fullName());
 }
 
 void Cafe::removeCustomer(const std::string& phone) {
     int index = customers_.indexIf([&](const Customer& c) { return c.phone() == phone; });
     if (index < 0) throw NotFoundError("Клиент с телефоном " + phone + " не найден");
     if (current_.customerPhone() == phone) current_.clearCustomer();
+    std::string fullName = customers_.at(static_cast<std::size_t>(index)).fullName();
     customers_.removeAt(static_cast<std::size_t>(index));
+    Logger::write("Удалён клиент " + fullName);
 }
 
 void Cafe::setOrderCustomer(const std::string& customerPhone) {
@@ -407,11 +432,13 @@ void Cafe::sendPrecheck() {
         if (table.status() != TableStatus::Unpaid || table.orderNumber() != current_.number())
             throw RuleViolationError("Стол «" + table.name() + "» больше не связан с этим заказом");
         *stored = current_;
+        Logger::write("Изменён заказ №" + std::to_string(current_.number()) + ", " + table.name());
     }
     else {
         current_.stampTime();
         table.take(current_.number(), false);
         openOrders_.add(current_);
+        Logger::write("Пречек: заказ №" + std::to_string(current_.number()) + ", " + table.name());
         ++nextNumber_;
     }
     draftActive_ = false;
@@ -427,6 +454,8 @@ void Cafe::registerPayment(const Order& paidOrder) {
         if (customer != nullptr) customer->addPurchase(paidOrder.total());
     }
     history_.add(paidOrder);
+    Logger::write("Оплачен заказ №" + std::to_string(paidOrder.number()) + " на сумму " +
+        formatMoney(paidOrder.total()));
 }
 
 int Cafe::payCurrentOrder() {
@@ -482,6 +511,7 @@ void Cafe::payTable(const std::string& tableName) {
 void Cafe::releaseTable(const std::string& tableName) {
     if (draftActive_) throw RuleViolationError("Сначала закройте оформление заказа");
     getTable(tableName).release();
+    Logger::write("Освобождён стол «" + tableName + "»");
 }
 
 void Cafe::moveTable(const std::string& from, const std::string& to) {
@@ -498,6 +528,7 @@ void Cafe::moveTable(const std::string& from, const std::string& to) {
     }
     target.restore(source.status(), source.orderNumber());
     source.restore(TableStatus::Free, 0);
+    Logger::write("Перенос: «" + from + "» -> «" + to + "»");
 }
 
 std::vector<const Person*> Cafe::allPeople() const {

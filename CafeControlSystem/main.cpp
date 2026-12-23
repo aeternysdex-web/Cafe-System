@@ -1,42 +1,40 @@
+#include <cstdio>
 #include <iostream>
 #include "Cafe.h"
-#include "Utils.h"
+#include "Logger.h"
+#include "Storage.h"
 
 int main() {
+    Logger::setFile("test.log");
+
     Cafe cafe;
-
-    try {
-        cafe.addTable("Веранда");
-    }
-    catch (const AccessDeniedError& e) {
-        std::cout << "Права проверены: " << e.what() << "\n";
-    }
-
-    cafe.selectEmployee("+375291111111"); // Петров Иван
-
+    cafe.selectEmployee("+375291111111");
     cafe.startOrder("Стол 1");
     cafe.addToOrder("Латте", 2);
-    cafe.addToOrder("Тирамису", 1);
     cafe.sendPrecheck();
-    cafe.moveTable("Стол 1", "Стол 5");
-    cafe.payTable("Стол 5");
-    cafe.releaseTable("Стол 5");
 
     cafe.startOrder("");
     cafe.setOrderCustomer("+375293333333");
     cafe.addToOrder("Цезарь", 2);
     cafe.payCurrentOrder();
 
-    ShiftReport report = cafe.makeReport();
-    std::cout << "Чеков закрыто: " << report.receiptCount
-        << ", выручка: " << formatMoney(report.revenue)
-        << ", средний чек: " << formatMoney(report.averageCheck) << "\n";
-    std::cout << "Уникальных ингредиентов в меню (set): " << report.ingredientCount << "\n";
-    std::cout << "Блюд с эспрессо: " << cafe.findDishesByIngredient("эспрессо").size() << "\n";
+    DataStorage::save(cafe, "test_data.txt");
 
-    for (const Person* person : cafe.allPeople()) {
-        std::cout << *person << "\n";
+    Cafe loaded(false);
+    DataStorage::load(loaded, "test_data.txt");
+    std::cout << "Загружено закрытых заказов: " << loaded.history().size()
+        << ", открытых: " << loaded.openOrders().size() << "\n";
+
+    std::cout << "\n" << ReportWriter::buildText(loaded);
+
+    try {
+        DataStorage::load(loaded, "net_takogo_faila.txt");
+    }
+    catch (const FileError& e) {
+        std::cout << "Ошибка файла обработана: " << e.what() << "\n";
     }
 
+    std::remove("test_data.txt");
+    std::remove("test.log");
     return 0;
 }

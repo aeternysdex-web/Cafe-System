@@ -1,0 +1,344 @@
+#include "Storage.h"
+#include <algorithm>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include "Logger.h"
+#include "Utils.h"
+
+void DataStorage::save(const Cafe& cafe, const std::filesystem::path& path) {
+    std::filesystem::path tempPath = path;
+    tempPath += ".tmp";
+
+    {
+        std::ofstream out(tempPath);
+        if (!out.is_open())
+            throw FileError("Не удалось открыть файл для записи (нет доступа или неверный путь)");
+
+        out << "CAFE_DATA_V2\n";
+
+        for (const auto& employee : cafe.staff().all()) {
+            if (employee->isAdmin()) {
+                const Administrator* admin = dynamic_cast<const Administrator*>(employee.get());
+                if (admin == nullptr) throw FileError("Некорректные данные администратора");
+                out << "STAFF|A|" << admin->surname() << "|" << admin->name() << "|"
+                    << admin->phone() << "|" << admin->password() << "\n";
+            }
+            else {
+                out << "STAFF|E|" << employee->surname() << "|" << employee->name() << "|"
+                    << employee->phone() << "\n";
+            }
+        }
+
+        for (const auto& customer : cafe.customers().all()) {
+            out << "CUSTOMER|" << customer.surname() << "|" << customer.name() << "|"
+                << customer.phone() << "|" << formatMoney(customer.totalSpent()) << "\n";
+        }
+
+        std::map<std::string, int> reserved;
+        for (const auto& line : cafe.currentOrder().lines())
+            reserved[line.dishName()] += line.quantity();
+        const Order* edited = cafe.editedOrder();
+        if (edited != nullptr)
+            for (const auto& line : edited->lines())
+                reserved[line.dishName()] -= line.quantity();
+
+        for (const auto& category : cafe.categories().all()) {
+            out << "CATEGORY|" << category.name() << "\n";
+            for (const auto& dish : category.dishes()) {
+                Dish copy = dish;
+                if (!dish.isMadeToOrder())
+                    copy.setPortions(std::max(0, dish.portions() + reserved[dish.name()]));
+                out << "DISH|" << category.name() << "|" << copy.toRecord() << "\n";
+            }
+        }
+
+        for (const auto& table : cafe.tables().all()) {
+            char code = 'F';
+            if (table.status() == TableStatus::Unpaid) code = 'U';
+            if (table.status() == TableStatus::Occupied) code = 'O';
+            out << "TABLE|" << table.name() << "|" << code << "|" << table.orderNumber() << "\n";
+        }
+
+        auto writeOrder = [&out](const Order& order) {
+            out << "ORDER|" << order.number() << "|" << (order.isPaid() ? 1 : 0) << "|"
+                << order.tableName() << "|" << order.employeeName() << "|"
+                << order.employeePhone() << "|" << order.customerName() << "|"
+                << order.customerPhone() << "|" << order.discountPercent() << "|"
+                << order.comment() << "|" << order.dateTime() << "\n";
+            for (const auto& line : order.lines()) {
+                out << "LINE|" << line.dishName() << "|" << formatMoney(line.price()) << "|"
+                    << line.quantity() << "\n";
+            }
+            };
+        for (const auto& order : cafe.openOrders().all()) writeOrder(order);
+        for (const auto& order : cafe.history().all()) writeOrder(order);
+
+        out << "END\n";
+        out.flush();
+        if (!out) throw FileError("Ошибка записи данных в файл");
+    }
+
+    std::error_code error;
+    std::filesystem::rename(tempPath, path, error);
+    if (error) throw FileError("Не удалось заменить файл данных: " + error.message());
+}
+
+namespace {
+
+    struct PendingOrder {
+        bool active = false;
+        int number = 0;
+        bool paid = false;
+        std::string tableName, employeeName, employeePhone, customerName, customerPhone, comment, dateTime;
+        int discount = 0;
+        std::vector<OrderLine> lines;
+    };
+
+    void needParts(const std::vector<std::string>& parts, std::size_t count, const std::string& tag) {
+        if (parts.size() != count)
+            throw ValidationError("запись " + tag + " должна содержать " + std::to_string(count) +
+                " полей, а в строке их " + std::to_string(parts.size()));
+    }
+
+}
+
+void DataStorage::load(Cafe& cafe, const std::filesystem::path& path) {
+    std::ifstream in(path);
+    if (!in.is_open())
+        throw FileError("Не удалось открыть файл для чтения (файл не найден или нет доступа)");
+
+    Cafe loaded(false);
+    PendingOrder pending;
+    std::string line;
+    int lineNo = 0;
+    bool headerSeen = false;
+    bool endSeen = false;
+    bool adminSeen = false;
+    int maxNumber = 0;
+
+    auto finishOrder = [&]() {
+        if (!pending.active) return;
+        if (pending.lines.empty())
+            throw ValidationError("в заказе №" + std::to_string(pending.number) + " нет блюд");
+        if (!loaded.staff_.findIf([&](const EmployeePtr& e) { return e->phone() == pending.employeePhone; }))
+            throw NotFoundError("в заказе №" + std::to_string(pending.number) +
+                " указан несуществующий сотрудник " + pending.employeePhone);
+        auto sameNumber = [&](const Order& o) { return o.number() == pending.number; };
+        if (loaded.history_.findIf(sameNumber) || loaded.openOrders_.findIf(sameNumber))
+            throw DuplicateError("номер заказа " + std::to_string(pending.number) + " встречается дважды");
+        Order order(pending.number);
+        order.restore(pending.paid, pending.tableName, pending.employeeName, pending.employeePhone,
+            pending.customerName, pending.customerPhone, pending.discount,
+            pending.comment, pending.dateTime, pending.lines);
+        if (pending.paid) {
+            loaded.history_.add(order);
+        }
+        else {
+            if (!loaded.tables_.findIf([&](const Table& t) { return t.name() == pending.tableName; }))
+                throw NotFoundError("открытый заказ №" + std::to_string(pending.number) +
+                    " привязан к несуществующему столу «" + pending.tableName + "»");
+            loaded.openOrders_.add(order);
+        }
+        if (pending.number > maxNumber) maxNumber = pending.number;
+        pending = PendingOrder();
+        };
+
+    try {
+        while (std::getline(in, line)) {
+            ++lineNo;
+            line = trim(line);
+            if (line.empty() || line[0] == '#') continue;
+            if (endSeen) throw ValidationError("после строки END есть лишние данные");
+
+            if (!headerSeen) {
+                if (line != "CAFE_DATA_V2")
+                    throw ValidationError("это не файл данных кафе (неверный заголовок)");
+                headerSeen = true;
+                continue;
+            }
+
+            std::vector<std::string> parts = split(line, '|');
+            const std::string& tag = parts[0];
+
+            if (tag == "STAFF") {
+                if (parts.size() < 2) throw ValidationError("запись STAFF слишком короткая");
+                EmployeePtr employee;
+                if (parts[1] == "A") {
+                    needParts(parts, 6, "STAFF|A");
+                    employee = std::make_shared<Administrator>(parts[2], parts[3], parts[4], parts[5]);
+                    adminSeen = true;
+                }
+                else if (parts[1] == "E") {
+                    needParts(parts, 5, "STAFF|E");
+                    employee = std::make_shared<Employee>(parts[2], parts[3], parts[4]);
+                }
+                else {
+                    throw ValidationError("неизвестный тип сотрудника «" + parts[1] + "»");
+                }
+                if (loaded.staff_.findIf([&](const EmployeePtr& e) { return *e == *employee; }))
+                    throw DuplicateError("сотрудник с телефоном " + employee->phone() + " встречается дважды");
+                loaded.staff_.add(employee);
+            }
+            else if (tag == "CUSTOMER") {
+                needParts(parts, 5, "CUSTOMER");
+                Customer customer(parts[1], parts[2], parts[3], parseDouble(parts[4], "Накоплено"));
+                if (loaded.customers_.findIf([&](const Customer& c) { return c == customer; }))
+                    throw DuplicateError("клиент с телефоном " + customer.phone() + " встречается дважды");
+                loaded.customers_.add(customer);
+            }
+            else if (tag == "CATEGORY") {
+                needParts(parts, 2, "CATEGORY");
+                Category category(parts[1]);
+                if (loaded.categories_.findIf([&](const Category& c) { return c.name() == category.name(); }))
+                    throw DuplicateError("категория «" + category.name() + "» встречается дважды");
+                loaded.categories_.add(category);
+            }
+            else if (tag == "DISH") {
+                needParts(parts, 3, "DISH");
+                Category* category = loaded.categories_.findIf(
+                    [&](const Category& c) { return c.name() == parts[1]; });
+                if (category == nullptr)
+                    throw NotFoundError("категория «" + parts[1] + "» для блюда не найдена");
+                Dish dish("x", 0, {}, 0);
+                std::istringstream record(parts[2]);
+                record >> dish;
+                if (loaded.findDish(dish.name()) != nullptr)
+                    throw DuplicateError("блюдо «" + dish.name() + "» встречается дважды");
+                category->addDish(dish);
+            }
+            else if (tag == "TABLE") {
+                needParts(parts, 4, "TABLE");
+                Table table(parts[1]);
+                if (parts[2] != "F" && parts[2] != "U" && parts[2] != "O")
+                    throw ValidationError("состояние стола должно быть F, U или O");
+                TableStatus status = TableStatus::Free;
+                if (parts[2] == "U") status = TableStatus::Unpaid;
+                if (parts[2] == "O") status = TableStatus::Occupied;
+                table.restore(status, parseInt(parts[3], "Номер заказа стола"));
+                if (loaded.tables_.findIf([&](const Table& t) { return t == table; }))
+                    throw DuplicateError("стол «" + table.name() + "» встречается дважды");
+                loaded.tables_.add(table);
+            }
+            else if (tag == "ORDER") {
+                finishOrder();
+                needParts(parts, 11, "ORDER");
+                pending.active = true;
+                pending.number = parseInt(parts[1], "Номер заказа");
+                if (pending.number <= 0) throw ValidationError("номер заказа должен быть больше нуля");
+                if (parts[2] != "0" && parts[2] != "1") throw ValidationError("признак оплаты должен быть 0 или 1");
+                pending.paid = (parts[2] == "1");
+                pending.tableName = parts[3];
+                pending.employeeName = parts[4];
+                pending.employeePhone = parts[5];
+                pending.customerName = parts[6];
+                pending.customerPhone = parts[7];
+                pending.discount = parseInt(parts[8], "Скидка");
+                pending.comment = parts[9];
+                pending.dateTime = parts[10];
+            }
+            else if (tag == "LINE") {
+                if (!pending.active) throw ValidationError("строка LINE стоит до строки ORDER");
+                needParts(parts, 4, "LINE");
+                double price = parseDouble(parts[2], "Цена");
+                int quantity = parseInt(parts[3], "Количество");
+                if (price < 0) throw ValidationError("цена в заказе не может быть отрицательной");
+                if (quantity <= 0) throw ValidationError("количество в заказе должно быть больше нуля");
+                pending.lines.push_back(OrderLine(parts[1], price, quantity));
+            }
+            else if (tag == "END") {
+                finishOrder();
+                endSeen = true;
+            }
+            else {
+                throw ValidationError("неизвестная запись «" + tag + "»");
+            }
+        }
+    }
+    catch (const CafeError& e) {
+        throw ValidationError("Строка " + std::to_string(lineNo) + ": " + e.what());
+    }
+
+    if (in.bad()) throw FileError("Ошибка чтения файла");
+    if (!headerSeen) throw ValidationError("Файл пуст или это не файл данных кафе");
+    if (!endSeen) throw ValidationError("Файл повреждён: нет строки END (возможно, запись была прервана)");
+    if (!adminSeen) throw ValidationError("В файле нет ни одного администратора");
+
+    for (const auto& table : loaded.tables_.all()) {
+        if (table.status() == TableStatus::Unpaid &&
+            !loaded.openOrders_.findIf([&](const Order& o) { return o.number() == table.orderNumber(); }))
+            throw ValidationError("у стола «" + table.name() + "» нет открытого заказа №" + std::to_string(table.orderNumber()));
+        if (table.status() == TableStatus::Occupied &&
+            !loaded.history_.findIf([&](const Order& o) { return o.number() == table.orderNumber(); }))
+            throw ValidationError("у стола «" + table.name() + "» нет закрытого заказа №" + std::to_string(table.orderNumber()));
+    }
+
+    for (const auto& order : loaded.history_.all()) {
+        EmployeePtr* slot = loaded.staff_.findIf(
+            [&](const EmployeePtr& e) { return e->phone() == order.employeePhone(); });
+        if (slot != nullptr) (*slot)->addReceipt(order.number(), order.total());
+    }
+    loaded.nextNumber_ = maxNumber + 1;
+    loaded.current_ = Order(loaded.nextNumber_);
+
+    cafe = loaded;
+    Logger::write("Данные загружены из файла: клиентов " + std::to_string(cafe.customers().size()) +
+        ", закрытых заказов " + std::to_string(cafe.history().size()));
+}
+
+std::string ReportWriter::buildText(const Cafe& cafe) {
+    ShiftReport r = cafe.makeReport();
+    std::string text;
+    text += "ОТЧЁТ ЗА СМЕНУ (" + nowString() + ")\n";
+    text += "==============================\n";
+    text += "Закрытых заказов: " + std::to_string(r.receiptCount) + "\n";
+    text += "Открытых заказов на столах: " + std::to_string(r.openOrders) + "\n";
+    text += "Выручка: " + formatMoney(r.revenue) + "\n";
+    text += "Скидок предоставлено: " + formatMoney(r.discountSum) + "\n";
+    text += "Средний заказ: " + formatMoney(r.averageCheck) + "\n";
+    text += "Самый большой заказ: " + formatMoney(r.maxCheck) + "\n";
+    text += "Самый маленький заказ: " + formatMoney(r.minCheck) + "\n";
+
+    text += "\nПо сотрудникам:\n";
+    for (const auto& e : r.employees)
+        text += "  " + e.name + ": заказов " + std::to_string(e.receipts) +
+        ", выручка " + formatMoney(e.revenue) + "\n";
+
+    text += "\nСамые продаваемые блюда:\n";
+    if (r.topDishes.empty()) text += "  (продаж пока нет)\n";
+    int place = 1;
+    for (const auto& item : r.topDishes)
+        text += "  " + std::to_string(place++) + ". " + item.first + " - " +
+        std::to_string(item.second) + " порц.\n";
+
+    text += "\nКлиенты по размеру скидки:\n";
+    for (const auto& group : r.customersByDiscount)
+        text += "  " + std::to_string(group.first) + "%: " + std::to_string(group.second) + " чел.\n";
+
+    text += "\nМеню: в стоп-листе блюд - " + std::to_string(r.stoppedDishes) +
+        ", разных ингредиентов - " + std::to_string(r.ingredientCount) + "\n";
+
+    text += "\nВсе люди в системе:\n";
+    for (const Person* person : cafe.allPeople())
+        text += "  [" + person->type() + "] " + person->fullName() +
+        " - оборот " + formatMoney(person->turnover()) + "\n";
+    return text;
+}
+
+void ReportWriter::saveReport(const Cafe& cafe, const std::filesystem::path& path) {
+    std::ofstream out(path);
+    if (!out.is_open()) throw FileError("Не удалось открыть файл отчёта для записи");
+    out << buildText(cafe);
+    out.flush();
+    if (!out) throw FileError("Ошибка записи отчёта");
+    Logger::write("Сохранён отчёт за смену");
+}
+
+void ReportWriter::saveReceipt(const Order& order, const std::filesystem::path& path) {
+    std::ofstream out(path);
+    if (!out.is_open()) throw FileError("Не удалось открыть файл чека для записи");
+    out << toText(order);
+    out.flush();
+    if (!out) throw FileError("Ошибка записи чека");
+    Logger::write("Сохранён чек заказа №" + std::to_string(order.number()));
+}

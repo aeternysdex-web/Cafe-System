@@ -128,6 +128,27 @@ void Order::pay() {
     dateTime_ = nowString();
 }
 
+void Order::restore(bool paid, const std::string& tableName,
+    const std::string& employeeName, const std::string& employeePhone,
+    const std::string& customerName, const std::string& customerPhone,
+    int discountPercent, const std::string& comment,
+    const std::string& dateTime, const std::vector<OrderLine>& lines) {
+    if (lines.empty()) throw ValidationError("В заказе №" + std::to_string(number_) + " нет блюд");
+    if (employeePhone.empty()) throw ValidationError("В заказе №" + std::to_string(number_) + " не указан сотрудник");
+    if (discountPercent < 0 || discountPercent > 100)
+        throw ValidationError("Скидка должна быть от 0 до 100%");
+    tableName_ = tableName;
+    employeeName_ = employeeName;
+    employeePhone_ = employeePhone;
+    customerName_ = customerName;
+    customerPhone_ = customerPhone;
+    discountPercent_ = discountPercent;
+    comment_ = comment;
+    dateTime_ = dateTime;
+    lines_ = lines;
+    isPaid_ = paid;
+}
+
 Order& Order::operator+=(Dish& dish) {
     addDish(dish, 1);
     return *this;

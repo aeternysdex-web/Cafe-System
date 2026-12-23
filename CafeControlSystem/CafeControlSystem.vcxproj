@@ -13,19 +13,23 @@
   <ItemGroup>
     <ClInclude Include="Cafe.h" />
     <ClInclude Include="Exceptions.h" />
+    <ClInclude Include="Logger.h" />
     <ClInclude Include="Menu.h" />
     <ClInclude Include="Order.h" />
     <ClInclude Include="Person.h" />
     <ClInclude Include="Repository.h" />
+    <ClInclude Include="Storage.h" />
     <ClInclude Include="Table.h" />
     <ClInclude Include="Utils.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Cafe.cpp" />
+    <ClCompile Include="Logger.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="Menu.cpp" />
     <ClCompile Include="Order.cpp" />
     <ClCompile Include="Person.cpp" />
+    <ClCompile Include="Storage.cpp" />
     <ClCompile Include="Table.cpp" />
   </ItemGroup>
   <PropertyGroup Label="Globals">

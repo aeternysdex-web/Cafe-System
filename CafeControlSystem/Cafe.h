@@ -35,7 +35,10 @@ struct ShiftReport {
     int ingredientCount = 0;
 };
 
+class DataStorage;
+
 class Cafe {
+    friend class DataStorage;
 public:
     explicit Cafe(bool withDemoData = true);
 
