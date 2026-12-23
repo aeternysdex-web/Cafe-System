@@ -1,29 +1,23 @@
 #include "Person.h"
+#include "Exceptions.h"
 #include "Utils.h"
-#include <stdexcept>
-
-static void checkTextField(const std::string& value, const std::string& field) {
-    if (trim(value).empty()) {
-        throw std::invalid_argument(field + " не может быть пустым");
-    }
-}
 
 static void checkPhone(const std::string& phone) {
     if (phone.size() < 7 || phone.size() > 15) {
-        throw std::invalid_argument("Телефон должен содержать от 7 до 15 символов");
+        throw ValidationError("Телефон должен содержать от 7 до 15 символов");
     }
     for (std::size_t i = 0; i < phone.size(); ++i) {
         char c = phone[i];
         bool ok = (c >= '0' && c <= '9') || (i == 0 && c == '+');
         if (!ok) {
-            throw std::invalid_argument("Телефон может содержать только цифры и «+» в начале");
+            throw ValidationError("Телефон может содержать только цифры и «+» в начале");
         }
     }
 }
 
 Person::Person(const std::string& surname, const std::string& name, const std::string& phone) {
-    checkTextField(surname, "Фамилия");
-    checkTextField(name, "Имя");
+    checkText(surname, "Фамилия");
+    checkText(name, "Имя");
     std::string cleanPhone = trim(phone);
     checkPhone(cleanPhone);
     surname_ = trim(surname);
@@ -32,8 +26,8 @@ Person::Person(const std::string& surname, const std::string& name, const std::s
 }
 
 void Person::setName(const std::string& surname, const std::string& name) {
-    checkTextField(surname, "Фамилия");
-    checkTextField(name, "Имя");
+    checkText(surname, "Фамилия");
+    checkText(name, "Имя");
     surname_ = trim(surname);
     name_ = trim(name);
 }
@@ -55,8 +49,8 @@ void Employee::addReceipt(int number, double amount) {
 Administrator::Administrator(const std::string& surname, const std::string& name,
     const std::string& phone, const std::string& password)
     : Employee(surname, name, phone), password_(password) {
-    if (password.empty()) {
-        throw std::invalid_argument("Пароль не может быть пустым");
+    if (password.empty() || hasBadChars(password)) {
+        throw ValidationError("Пароль не может быть пустым и содержать символы | ;");
     }
 }
 
@@ -68,7 +62,7 @@ Customer::Customer(const std::string& surname, const std::string& name,
     const std::string& phone, double totalSpent)
     : Person(surname, name, phone), totalSpent_(totalSpent) {
     if (totalSpent < 0) {
-        throw std::invalid_argument("Накопленная сумма не может быть отрицательной");
+        throw ValidationError("Накопленная сумма не может быть отрицательной");
     }
 }
 

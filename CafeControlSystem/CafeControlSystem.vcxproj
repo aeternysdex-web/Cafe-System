@@ -11,8 +11,10 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Exceptions.h" />
     <ClInclude Include="Menu.h" />
     <ClInclude Include="Person.h" />
+    <ClInclude Include="Repository.h" />
     <ClInclude Include="Table.h" />
     <ClInclude Include="Utils.h" />
   </ItemGroup>
