@@ -22,7 +22,7 @@ void DataStorage::save(const Cafe& cafe, const std::filesystem::path& path) {
                 const Administrator* admin = dynamic_cast<const Administrator*>(employee.get());
                 if (admin == nullptr) throw FileError("Некорректные данные администратора");
                 out << "STAFF|A|" << admin->surname() << "|" << admin->name() << "|"
-                    << admin->phone() << "|" << admin->password() << "\n";
+                    << admin->phone() << "|" << admin->passwordHash() << "\n";
             }
             else {
                 out << "STAFF|E|" << employee->surname() << "|" << employee->name() << "|"
@@ -176,7 +176,7 @@ void DataStorage::load(Cafe& cafe, const std::filesystem::path& path) {
                 EmployeePtr employee;
                 if (parts[1] == "A") {
                     needParts(parts, 6, "STAFF|A");
-                    employee = std::make_shared<Administrator>(parts[2], parts[3], parts[4], parts[5]);
+                    employee = std::make_shared<Administrator>(parts[2], parts[3], parts[4], parts[5], true);
                     adminSeen = true;
                 }
                 else if (parts[1] == "E") {

@@ -52,17 +52,17 @@ private:
 class Administrator : public Employee {
 public:
     Administrator(const std::string& surname, const std::string& name,
-        const std::string& phone, const std::string& password);
+        const std::string& phone, const std::string& password, bool isHashed = false);
 
     std::string type() const override { return "Администратор"; }
     std::string describe() const override;
     bool isAdmin() const override { return true; }
 
-    bool checkPassword(const std::string& password) const { return password == password_; }
-    const std::string& password() const { return password_; }
+    bool checkPassword(const std::string& password) const;
+    const std::string& passwordHash() const { return passwordHash_; }
 
 private:
-    std::string password_;
+    std::string passwordHash_;
 };
 
 class Customer : public Person {
