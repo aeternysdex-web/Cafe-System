@@ -125,8 +125,17 @@ std::istream& operator>>(std::istream& in, Dish& dish) {
     return in;
 }
 
-Category::Category(const std::string& name) : name_(trim(name)) {
+Category::Category(const std::string& name, int colorIndex)
+    : name_(trim(name)), colorIndex_(colorIndex) {
     checkText(name, "Название категории");
+    if (colorIndex < -1 || colorIndex > 9)
+        throw ValidationError("Некорректный индекс цвета категории");
+}
+
+void Category::setColorIndex(int colorIndex) {
+    if (colorIndex < -1 || colorIndex > 9)
+        throw ValidationError("Некорректный индекс цвета категории");
+    colorIndex_ = colorIndex;
 }
 
 Dish* Category::findDish(const std::string& dishName) {

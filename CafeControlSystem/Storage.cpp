@@ -44,7 +44,7 @@ void DataStorage::save(const Cafe& cafe, const std::filesystem::path& path) {
                 reserved[line.dishName()] -= line.quantity();
 
         for (const auto& category : cafe.categories().all()) {
-            out << "CATEGORY|" << category.name() << "\n";
+            out << "CATEGORY|" << category.name() << "|" << category.colorIndex() << "\n";
             for (const auto& dish : category.dishes()) {
                 Dish copy = dish;
                 if (!dish.isMadeToOrder())
@@ -198,8 +198,15 @@ void DataStorage::load(Cafe& cafe, const std::filesystem::path& path) {
                 loaded.customers_.add(customer);
             }
             else if (tag == "CATEGORY") {
-                needParts(parts, 2, "CATEGORY");
-                Category category(parts[1]);
+                if (parts.size() != 2 && parts.size() != 3)
+                    throw ValidationError("запись CATEGORY должна содержать 2 или 3 поля");
+                int colorIndex = (parts.size() == 3)
+                    ? parseInt(parts[2], "Цвет категории")
+                    : -1;
+                if (colorIndex == -1) colorIndex = loaded.pickRandomColorIndex();
+                if (colorIndex < 0 || colorIndex > 9)
+                    throw ValidationError("индекс цвета категории должен быть от 0 до 9");
+                Category category(parts[1], colorIndex);
                 if (loaded.categories_.findIf([&](const Category& c) { return c.name() == category.name(); }))
                     throw DuplicateError("категория «" + category.name() + "» встречается дважды");
                 loaded.categories_.add(category);

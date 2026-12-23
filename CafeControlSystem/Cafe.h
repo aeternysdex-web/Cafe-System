@@ -133,6 +133,7 @@ private:
     void requireDraft() const;
     void resetDraft(const std::string& tableName);
     void registerPayment(const Order& paidOrder);
+    int pickRandomColorIndex() const;
     void loadDemoData();
 
     Repository<EmployeePtr> staff_;

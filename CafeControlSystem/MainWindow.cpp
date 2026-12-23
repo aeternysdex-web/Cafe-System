@@ -48,7 +48,6 @@
 #include <array>
 #include <cmath>
 #include <map>
-#include <random>
 
 #include "Combo.h"
 #include "Logger.h"
@@ -268,10 +267,6 @@ MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), dataPath_("cafe_data.txt") {
     setWindowTitle("Система управления кафе");
 
-    for (int i = 0; i < 10; ++i) colorOrder_.push_back(i);
-    std::mt19937 generator(std::random_device{}());
-    std::shuffle(colorOrder_.begin(), colorOrder_.end(), generator);
-
     screens_ = new QStackedWidget;
     screens_->addWidget(buildTablesPage());
     screens_->addWidget(buildOrderPage());
@@ -295,14 +290,11 @@ MainWindow::MainWindow(QWidget* parent)
     refreshAll();
 }
 
-QColor MainWindow::categoryColor(const std::string& categoryName) {
-    auto found = categoryColorIndex_.find(categoryName);
-    if (found == categoryColorIndex_.end()) {
-        int next = static_cast<int>(categoryColorIndex_.size());
-        int paletteIndex = colorOrder_[static_cast<std::size_t>(next) % colorOrder_.size()];
-        found = categoryColorIndex_.emplace(categoryName, paletteIndex).first;
-    }
-    return QColor(Theme::categoryPalette[found->second]);
+QColor MainWindow::categoryColor(const std::string& categoryName) const {
+    const Category* category = cafe_.categories().findIf(
+        [&](const Category& c) { return c.name() == categoryName; });
+    int idx = (category != nullptr && category->colorIndex() >= 0) ? category->colorIndex() : 0;
+    return QColor(Theme::categoryPalette[idx % Theme::categoryPaletteSize]);
 }
 
 void MainWindow::selectFirstRegularEmployee() {

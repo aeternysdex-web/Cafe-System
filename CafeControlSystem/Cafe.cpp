@@ -5,6 +5,7 @@
 #include <set>
 #include "Logger.h"
 #include "Utils.h"
+#include <random>
 
 Cafe::Cafe(bool withDemoData)
     : current_(1), draftActive_(false), nextNumber_(1), adminMode_(false) {
@@ -23,7 +24,7 @@ void Cafe::loadDemoData() {
 
     for (int i = 1; i <= 8; ++i) tables_.add(Table("Стол " + std::to_string(i)));
 
-    Category salads("Салаты");
+    Category salads("Салаты", 5);
     salads.addDish(Dish("Цезарь", 7.50, { "курица", "салат романо", "пармезан", "сухарики", "соус" }, 10, 220, "г"));
     salads.addDish(Dish("Греческий", 6.50, { "огурец", "томат", "фета", "оливки" }, 8, 200, "г"));
     salads.addDish(Dish("Оливье", 5.50, { "картофель", "колбаса", "яйцо", "горошек", "огурец", "майонез" }, 12, 180, "г"));
@@ -31,13 +32,13 @@ void Cafe::loadDemoData() {
     salads.addDish(Dish("Винегрет", 4.00, { "свёкла", "морковь", "картофель", "квашеная капуста", "масло" }, 10, 180, "г"));
     categories_.add(salads);
 
-    Category mainDishes("Горячие блюда");
+    Category mainDishes("Горячие блюда", 2);
     mainDishes.addDish(Dish("Паста Карбонара", 11.00, { "спагетти", "бекон", "сливки", "яичный желток", "пармезан" }, 0, 300, "г", true));
     mainDishes.addDish(Dish("Куриная котлета", 6.00, { "куриное филе", "лук", "сухари", "специи" }, 0, 120, "г", true));
     mainDishes.addDish(Dish("Сырники", 6.50, { "творог", "яйцо", "мука", "сахар", "сметана" }, 0, 200, "г", true));
     categories_.add(mainDishes);
 
-    Category sides("Гарниры");
+    Category sides("Гарниры", 9);
     sides.addDish(Dish("Картофельное пюре", 3.00, { "картофель", "молоко", "масло" }, 0, 150, "г", true));
     sides.addDish(Dish("Рис", 2.50, { "рис", "соль" }, 0, 150, "г", true));
     sides.addDish(Dish("Гречка", 2.50, { "гречневая крупа", "масло", "соль" }, 0, 150, "г", true));
@@ -45,7 +46,7 @@ void Cafe::loadDemoData() {
     sides.addDish(Dish("Картофель фри", 4.50, { "картофель", "масло", "соль" }, 0, 130, "г", true));
     categories_.add(sides);
 
-    Category hot("Горячие напитки");
+    Category hot("Горячие напитки", 8);
     hot.addDish(Dish("Капучино", 4.00, { "эспрессо", "молоко" }, 0, 250, "мл", true));
     hot.addDish(Dish("Американо", 3.00, { "эспрессо", "вода" }, 0, 200, "мл", true));
     hot.addDish(Dish("Латте", 4.50, { "эспрессо", "молоко", "молочная пена" }, 0, 300, "мл", true));
@@ -54,7 +55,7 @@ void Cafe::loadDemoData() {
     hot.addDish(Dish("Чай", 2.00, { "чай", "вода" }, 0, 300, "мл", true));
     categories_.add(hot);
 
-    Category cold("Холодные напитки");
+    Category cold("Холодные напитки", 0);
     cold.addDish(Dish("Лимонад", 3.50, { "лимон", "сахар", "газированная вода" }, 15, 400, "мл"));
     cold.addDish(Dish("Морс", 3.00, { "ягоды", "сахар", "вода" }, 15, 300, "мл"));
     cold.addDish(Dish("Айс латте", 5.00, { "эспрессо", "холодное молоко", "лёд" }, 0, 350, "мл", true));
@@ -62,14 +63,14 @@ void Cafe::loadDemoData() {
     cold.addDish(Dish("Смузи ягодный", 6.00, { "клубника", "малина", "банан", "йогурт" }, 8, 300, "мл"));
     categories_.add(cold);
 
-    Category desserts("Десерты");
+    Category desserts("Десерты", 3);
     desserts.addDish(Dish("Чизкейк Нью-Йорк", 7.00, { "сливочный сыр", "печенье", "сливки", "сахар" }, 8, 130, "г"));
     desserts.addDish(Dish("Медовик", 6.50, { "мёд", "мука", "сметанный крем", "яйцо" }, 10, 140, "г"));
     desserts.addDish(Dish("Круассан с шоколадом", 4.50, { "слоёное тесто", "масло", "тёмный шоколад" }, 12, 90, "г"));
     desserts.addDish(Dish("Тирамису", 7.50, { "маскарпоне", "печенье савоярди", "эспрессо", "какао" }, 6, 150, "г"));
     categories_.add(desserts);
 
-    Category winter("Зимнее меню");
+    Category winter("Зимнее меню", 1);
     winter.addDish(Dish("Глинтвейн безалкогольный", 6.50, { "виноградный сок", "яблоко", "корица", "гвоздика", "апельсин" }, 0, 300, "мл", true));
     winter.addDish(Dish("Горячий шоколад", 5.00, { "тёмный шоколад", "молоко", "сливки" }, 0, 250, "мл", true));
     winter.addDish(Dish("Облепиховый чай", 4.50, { "облепиха", "имбирь", "мёд", "вода" }, 0, 400, "мл", true));
@@ -130,9 +131,27 @@ Combo& Cafe::getCombo(const std::string& comboName) {
     return *combo;
 }
 
+int Cafe::pickRandomColorIndex() const {
+    std::vector<bool> used(10, false);
+    for (const auto& category : categories_.all()) {
+        int idx = category.colorIndex();
+        if (idx >= 0 && idx < 10) used[static_cast<std::size_t>(idx)] = true;
+    }
+    std::vector<int> candidates;
+    for (int i = 0; i < 10; ++i) {
+        if (!used[static_cast<std::size_t>(i)]) candidates.push_back(i);
+    }
+    if (candidates.empty()) {
+        for (int i = 0; i < 10; ++i) candidates.push_back(i);
+    }
+    static std::mt19937 generator(std::random_device{}());
+    std::uniform_int_distribution<std::size_t> dist(0, candidates.size() - 1);
+    return candidates[dist(generator)];
+}
+
 void Cafe::ensureComboCategory() {
     if (categories_.findIf([](const Category& c) { return c.name() == COMBO_CATEGORY; }) == nullptr) {
-        categories_.add(Category(COMBO_CATEGORY));
+        categories_.add(Category(COMBO_CATEGORY, pickRandomColorIndex()));
     }
 }
 
@@ -218,7 +237,7 @@ void Cafe::selectEmployee(const std::string& phone, const std::string& password)
 
 void Cafe::addCategory(const std::string& name) {
     requireAdmin();
-    Category category(name);
+    Category category(name, pickRandomColorIndex());
     if (category.name() == COMBO_CATEGORY)
         throw RuleViolationError("Категория «Комбо» создаётся автоматически при добавлении комбо-наборов");
     if (categories_.findIf([&](const Category& c) { return c.name() == category.name(); }))

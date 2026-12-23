@@ -108,7 +108,7 @@ private:
         QString& phone, bool phoneEditable);
     bool askCombo(const QString& title, QString& name,
         std::vector<std::string>& dishNames, int& discountPercent);
-    QColor categoryColor(const std::string& categoryName);
+    QColor categoryColor(const std::string& categoryName) const;
 
     Cafe cafe_;
     std::filesystem::path dataPath_;
@@ -185,6 +185,4 @@ private:
     QTableWidget* savedCombosTable_ = nullptr;
     SalesAnalysis lastAnalysis_;
 
-    std::vector<int> colorOrder_;
-    std::map<std::string, int> categoryColorIndex_;
 };

@@ -51,9 +51,11 @@ private:
 
 class Category {
 public:
-    explicit Category(const std::string& name);
+    explicit Category(const std::string& name, int colorIndex = -1);
 
     const std::string& name() const { return name_; }
+    int colorIndex() const { return colorIndex_; }
+    void setColorIndex(int colorIndex);
     const std::vector<Dish>& dishes() const { return dishes_; }
 
     Dish* findDish(const std::string& dishName);
@@ -63,5 +65,6 @@ public:
 
 private:
     std::string name_;
+    int colorIndex_;
     std::vector<Dish> dishes_;
 };

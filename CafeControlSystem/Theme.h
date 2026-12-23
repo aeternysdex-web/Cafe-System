@@ -18,7 +18,9 @@ namespace Theme {
     inline constexpr const char* chocolateMousse = "#603A2E";
     inline constexpr const char* berryJam = "#7D2333";
 
-    inline constexpr const char* categoryPalette[10] = {
+
+    inline constexpr int categoryPaletteSize = 10;
+    inline constexpr const char* categoryPalette[categoryPaletteSize] = {
         "#8296B5", "#B4A0BD", "#E8A98D", "#D97983", "#E8B66F",
         "#9BA98B", "#A6C5B1", "#986B89", "#AD896D", "#D8D58B"
     };
