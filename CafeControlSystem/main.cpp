@@ -1,31 +1,27 @@
 #include <iostream>
+#include <memory>
+#include <vector>
 #include "Menu.h"
+#include "Person.h"
 #include "Table.h"
-#include "Utils.h"
 
 int main() {
-    Category salads("Салаты");
-    salads.addDish(Dish("Цезарь", 7.50, { "курица", "салат романо", "пармезан" }, 5));
-    salads.addDish(Dish("Греческий", 6.50, { "огурец", "томат", "фета" }, 3));
+    std::vector<std::unique_ptr<Person>> people;
+    people.push_back(std::make_unique<Employee>("Петров", "Иван", "+375291111111"));
+    people.push_back(std::make_unique<Administrator>("Кузнецов", "Павел", "+375290000000", "admin123"));
+    people.push_back(std::make_unique<Customer>("Ким", "Мария", "+375293333333", 520.0));
 
-    Dish* caesar = salads.findDish("Цезарь");
-    if (caesar != nullptr) {
-        std::cout << "Блюдо: " << caesar->name()
-            << ", цена: " << formatMoney(caesar->price())
-            << ", остаток: " << caesar->portions() << "\n";
-
-        caesar->take(2); 
-        std::cout << "После взятия 2 порций осталось: " << caesar->portions() << "\n";
+    if (auto* emp = dynamic_cast<Employee*>(people[0].get())) {
+        emp->addReceipt(1, 25.50);
     }
 
-    Table table1("Стол 1");
-    std::cout << table1.name() << ": " << table1.statusText() << "\n";
-    table1.take(101, false);
-    std::cout << table1.name() << " после пречека: " << table1.statusText() << "\n";
-    table1.pay();
-    std::cout << table1.name() << " после оплаты: " << table1.statusText() << "\n";
-    table1.release();
-    std::cout << table1.name() << " после освобождения: " << table1.statusText() << "\n";
+    for (const auto& person : people) {
+        std::cout << *person << " | оборот: " << person->turnover() << "\n";
+    }
+
+    Customer c1("Иванов", "Пётр", "+375291234567", 100);
+    Customer c2("Другой", "Имя", "+375291234567", 0);
+    std::cout << "Один и тот же человек (по телефону): " << (c1 == c2 ? "да" : "нет") << "\n";
 
     return 0;
 }
