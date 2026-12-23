@@ -1,6 +1,7 @@
 #include "Cafe.h"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <set>
 #include "Logger.h"
@@ -25,14 +26,15 @@ namespace {
         }
     }
 
-    std::vector<DishPopularity> buildDishPopularity(const std::map<std::string, int>& portionsByDish,
-        const std::map<std::string, int>& receiptsByDish) {
+    std::vector<DishPopularity> buildDishPopularity(
+        const std::map<std::string, int, std::less<>>& portionsByDish,
+        const std::map<std::string, int, std::less<>>& receiptsByDish) {
         std::vector<DishPopularity> popularity;
-        for (const auto& entry : portionsByDish) {
+        for (const auto& [dishName, portions] : portionsByDish) {
             DishPopularity stat;
-            stat.dishName = entry.first;
-            stat.portionsSold = entry.second;
-            auto it = receiptsByDish.find(entry.first);
+            stat.dishName = dishName;
+            stat.portionsSold = portions;
+            auto it = receiptsByDish.find(dishName);
             stat.receiptCount = (it != receiptsByDish.end()) ? it->second : 0;
             popularity.push_back(stat);
         }
@@ -56,7 +58,7 @@ namespace {
     }
 
     ComboSuggestion buildSuggestion(const std::vector<std::string>& dishNames, int coPurchaseCount,
-        const std::map<std::string, int>& receiptsByDish) {
+        const std::map<std::string, int, std::less<>>& receiptsByDish) {
         ComboSuggestion suggestion;
         suggestion.dishNames = dishNames;
         suggestion.coPurchaseCount = coPurchaseCount;
@@ -65,7 +67,7 @@ namespace {
             auto it = receiptsByDish.find(dishName);
             int dishReceipts = (it != receiptsByDish.end()) ? it->second : 0;
             double freq = dishReceipts > 0 ? (100.0 * coPurchaseCount / dishReceipts) : 0.0;
-            suggestion.dishFrequencies.push_back({ dishName, freq });
+            suggestion.dishFrequencies.emplace_back(dishName, freq);
             freqSum += freq;
         }
         suggestion.averageFrequency = dishNames.empty()
@@ -77,8 +79,7 @@ namespace {
 
 }
 
-Cafe::Cafe(bool withDemoData)
-    : current_(1), draftActive_(false), nextNumber_(1), adminMode_(false) {
+Cafe::Cafe(bool withDemoData) {
     if (withDemoData) loadDemoData();
 }
 
@@ -231,7 +232,7 @@ void Cafe::validateComboDishes(const Combo& combo) const {
 }
 
 Employee& Cafe::getEmployee(const std::string& phone) {
-    EmployeePtr* slot = staff_.findIf([&phone](const EmployeePtr& e) { return e->phone() == phone; });
+    const EmployeePtr* slot = staff_.findIf([&phone](const EmployeePtr& e) { return e->phone() == phone; });
     if (slot == nullptr) throw NotFoundError("Сотрудник с телефоном " + phone + " не найден");
     return **slot;
 }
@@ -289,9 +290,9 @@ std::string Cafe::comboStatusText(const Combo& combo) const {
 }
 
 void Cafe::selectEmployee(const std::string& phone, const std::string& password) {
-    Employee& employee = getEmployee(phone);
+    const Employee& employee = getEmployee(phone);
     if (employee.isAdmin()) {
-        const Administrator* admin = dynamic_cast<const Administrator*>(&employee);
+        const auto* admin = dynamic_cast<const Administrator*>(&employee);
         if (admin == nullptr || !admin->checkPassword(password)) {
             Logger::write("Неудачная попытка входа администратора " + employee.fullName());
             throw AccessDeniedError("Неверный пароль администратора");
@@ -447,7 +448,7 @@ void Cafe::editEmployee(const std::string& phone, const std::string& surname, co
 
 void Cafe::removeEmployee(const std::string& phone) {
     requireAdmin();
-    Employee& employee = getEmployee(phone);
+    const Employee& employee = getEmployee(phone);
     if (employee.isAdmin())
         throw RuleViolationError("Администратора удалить нельзя");
     if (history_.findIf([&phone](const Order& o) { return o.employeePhone() == phone; }) ||
@@ -630,16 +631,16 @@ bool Cafe::draftChanged() const {
 
 void Cafe::cancelOrder() {
     requireDraft();
-    std::map<std::string, int> toReturn;
+    std::map<std::string, int, std::less<>> toReturn;
     for (const auto& line : current_.lines()) toReturn[line.dishName()] += line.quantity();
     const Order* original = editedOrder();
     if (original != nullptr)
         for (const auto& line : original->lines()) toReturn[line.dishName()] -= line.quantity();
-    for (const auto& item : toReturn) {
-        Dish* dish = findDishPtr(item.first);
+    for (const auto& [dishName, delta] : toReturn) {
+        Dish* dish = findDishPtr(dishName);
         if (dish == nullptr || dish->isMadeToOrder()) continue;
-        if (item.second > 0) dish->giveBack(item.second);
-        if (item.second < 0) dish->setPortions(std::max(0, dish->portions() + item.second));
+        if (delta > 0) dish->giveBack(delta);
+        if (delta < 0) dish->setPortions(std::max(0, dish->portions() + delta));
     }
     draftActive_ = false;
     resetDraft("");
@@ -761,12 +762,12 @@ SalesAnalysis Cafe::analyzeSales(int minReceipts) const {
     result.analyzedReceipts = static_cast<int>(orders.size());
     if (orders.empty()) return result;
 
-    std::map<std::string, int> portionsByDish;
-    std::map<std::string, int> receiptsByDish;
+    std::map<std::string, int, std::less<>> portionsByDish;
+    std::map<std::string, int, std::less<>> receiptsByDish;
     std::map<std::vector<std::string>, int> comboCounts;
 
     for (const Order& order : orders) {
-        std::set<std::string> uniqueDishes;
+        std::set<std::string, std::less<>> uniqueDishes;
         for (const OrderLine& line : order.lines()) {
             portionsByDish[line.dishName()] += line.quantity();
             uniqueDishes.insert(line.dishName());
@@ -807,8 +808,8 @@ std::vector<const Person*> Cafe::allPeople() const {
     return people;
 }
 
-std::set<std::string> Cafe::allIngredients() const {
-    std::set<std::string> result;
+std::set<std::string, std::less<>> Cafe::allIngredients() const {
+    std::set<std::string, std::less<>> result;
     for (const auto& category : categories_.all())
         for (const auto& dish : category.dishes())
             result.insert(dish.ingredients().begin(), dish.ingredients().end());
@@ -851,7 +852,7 @@ ShiftReport Cafe::makeReport() const {
         report.employees.push_back(stat);
     }
 
-    std::map<std::string, int> sold;
+    std::map<std::string, int, std::less<>> sold;
     for (const auto& order : orders)
         for (const auto& line : order.lines())
             sold[line.dishName()] += line.quantity();

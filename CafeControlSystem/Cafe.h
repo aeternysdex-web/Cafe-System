@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -68,7 +69,7 @@ public:
     SalesAnalysis analyzeSales(int minReceipts = 2) const;
     ShiftReport makeReport() const;
     std::vector<const Person*> allPeople() const;
-    std::set<std::string> allIngredients() const;
+    std::set<std::string, std::less<>> allIngredients() const;
     std::vector<const Dish*> findDishesByIngredient(const std::string& ingredient) const;
 
     void selectEmployee(const std::string& phone, const std::string& password = "");
@@ -143,9 +144,9 @@ private:
     Repository<Table> tables_;
     Repository<Order> history_;
     Repository<Order> openOrders_;
-    Order current_;
-    bool draftActive_;
-    int nextNumber_;
-    bool adminMode_;
+    Order current_{ 1 };
+    bool draftActive_ = false;
+    int nextNumber_ = 1;
+    bool adminMode_ = false;
     std::string activePhone_;
 };

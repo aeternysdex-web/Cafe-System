@@ -10,6 +10,7 @@ public:
     static void load(Cafe& cafe, const std::filesystem::path& path);
 
 private:
+    static bool loadEntityRecord(Cafe& loaded, const std::vector<std::string>& parts, bool& adminSeen);
     static void loadStaff(Cafe& loaded, const std::vector<std::string>& parts, bool& adminSeen);
     static void loadCustomer(Cafe& loaded, const std::vector<std::string>& parts);
     static void loadCategory(Cafe& loaded, const std::vector<std::string>& parts);

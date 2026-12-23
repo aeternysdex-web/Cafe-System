@@ -131,6 +131,21 @@ namespace {
         pending.lines.emplace_back(parts[1], price, quantity, parts[4]);
     }
 
+    bool consumeHeaderIfNeeded(const std::string& line, bool& headerSeen) {
+        if (headerSeen) return false;
+        if (line != "CAFE_DATA")
+            throw ValidationError("это не файл данных кафе (неверный заголовок)");
+        headerSeen = true;
+        return true;
+    }
+
+    void verifyLoadedFlags(bool badStream, bool headerSeen, bool endSeen, bool adminSeen) {
+        if (badStream) throw FileError("Ошибка чтения файла");
+        if (!headerSeen) throw ValidationError("Файл пуст или это не файл данных кафе");
+        if (!endSeen) throw ValidationError("Файл повреждён: нет строки END (возможно, запись была прервана)");
+        if (!adminSeen) throw ValidationError("В файле нет ни одного администратора");
+    }
+
 }
 
 void DataStorage::save(const Cafe& cafe, const std::filesystem::path& path) {
@@ -241,6 +256,18 @@ void DataStorage::loadTable(Cafe& loaded, const std::vector<std::string>& parts)
     loaded.tables_.add(table);
 }
 
+bool DataStorage::loadEntityRecord(Cafe& loaded, const std::vector<std::string>& parts, bool& adminSeen) {
+    const std::string& tag = parts[0];
+    if (tag == "STAFF") loadStaff(loaded, parts, adminSeen);
+    else if (tag == "CUSTOMER") loadCustomer(loaded, parts);
+    else if (tag == "CATEGORY") loadCategory(loaded, parts);
+    else if (tag == "DISH") loadDish(loaded, parts);
+    else if (tag == "COMBO") loadCombo(loaded, parts);
+    else if (tag == "TABLE") loadTable(loaded, parts);
+    else return false;
+    return true;
+}
+
 void DataStorage::storeOrder(Cafe& loaded, const Order& order) {
     if (order.lines().empty())
         throw ValidationError("в заказе №" + std::to_string(order.number()) + " нет блюд");
@@ -272,7 +299,7 @@ void DataStorage::finalizeLoaded(Cafe& loaded, int maxNumber) {
     }
 
     for (const auto& order : loaded.history_.all()) {
-        EmployeePtr* slot = loaded.staff_.findIf(
+        const EmployeePtr* slot = loaded.staff_.findIf(
             [&order](const EmployeePtr& e) { return e->phone() == order.employeePhone(); });
         if (slot != nullptr) (*slot)->addReceipt(order.number(), order.total());
     }
@@ -307,22 +334,13 @@ void DataStorage::load(Cafe& cafe, const std::filesystem::path& path) {
             line = trim(line);
             if (line.empty() || line[0] == '#') continue;
             if (endSeen) throw ValidationError("после строки END есть лишние данные");
-            if (!headerSeen) {
-                if (line != "CAFE_DATA")
-                    throw ValidationError("это не файл данных кафе (неверный заголовок)");
-                headerSeen = true;
-                continue;
-            }
+            if (consumeHeaderIfNeeded(line, headerSeen)) continue;
 
             std::vector<std::string> parts = split(line, '|');
+            if (loadEntityRecord(loaded, parts, adminSeen)) continue;
+
             const std::string& tag = parts[0];
-            if (tag == "STAFF") loadStaff(loaded, parts, adminSeen);
-            else if (tag == "CUSTOMER") loadCustomer(loaded, parts);
-            else if (tag == "CATEGORY") loadCategory(loaded, parts);
-            else if (tag == "DISH") loadDish(loaded, parts);
-            else if (tag == "COMBO") loadCombo(loaded, parts);
-            else if (tag == "TABLE") loadTable(loaded, parts);
-            else if (tag == "ORDER") { finishOrder(); beginPendingOrder(pending, parts); }
+            if (tag == "ORDER") { finishOrder(); beginPendingOrder(pending, parts); }
             else if (tag == "LINE") appendPendingLine(pending, parts);
             else if (tag == "END") { finishOrder(); endSeen = true; }
             else throw ValidationError("неизвестная запись «" + tag + "»");
@@ -332,11 +350,7 @@ void DataStorage::load(Cafe& cafe, const std::filesystem::path& path) {
         throw ValidationError("Строка " + std::to_string(lineNo) + ": " + e.what());
     }
 
-    if (in.bad()) throw FileError("Ошибка чтения файла");
-    if (!headerSeen) throw ValidationError("Файл пуст или это не файл данных кафе");
-    if (!endSeen) throw ValidationError("Файл повреждён: нет строки END (возможно, запись была прервана)");
-    if (!adminSeen) throw ValidationError("В файле нет ни одного администратора");
-
+    verifyLoadedFlags(in.bad(), headerSeen, endSeen, adminSeen);
     finalizeLoaded(loaded, maxNumber);
     cafe = loaded;
     Logger::write("Данные загружены из файла: клиентов " + std::to_string(cafe.customers().size()) +
