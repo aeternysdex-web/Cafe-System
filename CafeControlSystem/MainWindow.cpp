@@ -74,7 +74,7 @@ namespace {
         t->setSelectionMode(QAbstractItemView::SingleSelection);
         t->setEditTriggers(QAbstractItemView::NoEditTriggers);
         t->verticalHeader()->setVisible(false);
-        t->verticalHeader()->setDefaultSectionSize(40);
+        t->verticalHeader()->setDefaultSectionSize(48);
         t->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         t->setAlternatingRowColors(true);
     }
@@ -98,6 +98,14 @@ namespace {
         if (alignRight) item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         return item;
     }
+
+    class RowBox : public QWidget {
+    public:
+        using QWidget::QWidget;
+        QSize sizeHint() const override {
+            return layout() ? layout()->minimumSize() : QWidget::sizeHint();
+        }
+    };
 
     const char* kItemMime = "application/x-qabstractitemmodeldatalist";
 
@@ -432,20 +440,21 @@ bool MainWindow::run(const std::function<void()>& action) {
 }
 
 QWidget* MainWindow::rowButtons(const std::vector<RowButton>& buttons) {
-    auto* box = new QWidget;
+    auto* box = new RowBox;
     auto* layout = new QHBoxLayout(box);
-    layout->setContentsMargins(6, 2, 6, 2);
+    layout->setContentsMargins(6, 4, 6, 4);
     layout->setSpacing(6);
     for (const auto& item : buttons) {
         auto* button = new QPushButton(item.text);
         button->setEnabled(item.enabled);
+        button->setProperty("inTable", true);
         if (item.primary) button->setProperty("primary", true);
         if (item.danger) button->setProperty("danger", true);
         QFont font = button->font();
         if (item.primary) font.setBold(true);
         QFontMetrics fm(font);
-        button->setMinimumWidth(fm.horizontalAdvance(item.text) + 36);
-        button->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+        int width = std::max(fm.horizontalAdvance(item.text) + 34, button->sizeHint().width() + 8);
+        button->setFixedSize(width, 30);
         std::function<void()> action = item.action;
         connect(button, &QPushButton::clicked, this, [this, action]() { act(action); });
         layout->addWidget(button);
@@ -856,7 +865,7 @@ QWidget* MainWindow::buildOrderPage() {
     setupTable(orderTable_, { "Блюдо", "Цена", "Количество", "Сумма", "" });
     orderTable_->setWordWrap(true);
     orderTable_->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    orderTable_->verticalHeader()->setMinimumSectionSize(42);
+    orderTable_->verticalHeader()->setMinimumSectionSize(48);
     orderTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     orderTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     orderTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -1799,6 +1808,7 @@ void MainWindow::refreshTablesTab() {
     }
 }
 
+
 QWidget* MainWindow::buildOrdersTab() {
     auto* tab = new QWidget;
     auto* layout = new QVBoxLayout(tab);
@@ -1811,27 +1821,19 @@ QWidget* MainWindow::buildOrdersTab() {
     ordersDateEdit_ = new QLineEdit;
     ordersDateEdit_->setPlaceholderText("Дата, например 10.12.2026");
     ordersDateEdit_->setClearButtonEnabled(true);
-    ordersStatusBox_ = new QComboBox;
-    ordersStatusBox_->addItem("Все заказы");
-    ordersStatusBox_->addItem("Оплаченные");
-    ordersStatusBox_->addItem("Не оплаченные");
     auto* resetButton = new QPushButton("Сбросить фильтры");
     filterLayout->addWidget(new QLabel("Номер:"));
     filterLayout->addWidget(ordersSearchEdit_, 1);
     filterLayout->addWidget(new QLabel("Дата:"));
     filterLayout->addWidget(ordersDateEdit_, 1);
-    filterLayout->addWidget(new QLabel("Статус:"));
-    filterLayout->addWidget(ordersStatusBox_);
     filterLayout->addWidget(resetButton);
     layout->addWidget(filterBox);
 
     connect(ordersSearchEdit_, &QLineEdit::textChanged, this, [this](const QString&) { refreshOrders(); });
     connect(ordersDateEdit_, &QLineEdit::textChanged, this, [this](const QString&) { refreshOrders(); });
-    connect(ordersStatusBox_, &QComboBox::currentIndexChanged, this, [this](int) { refreshOrders(); });
     connect(resetButton, &QPushButton::clicked, this, [this]() {
         ordersSearchEdit_->clear();
         ordersDateEdit_->clear();
-        ordersStatusBox_->setCurrentIndex(0);
         });
 
     auto* top = new QHBoxLayout;
@@ -1911,6 +1913,7 @@ QWidget* MainWindow::buildOrdersTab() {
     return tab;
 }
 
+
 void MainWindow::showReceipt(int number) {
     auto sameNumber = [&](const Order& o) { return o.number() == number; };
     const Order* order = cafe_.openOrders().findIf(sameNumber);
@@ -1922,16 +1925,15 @@ void MainWindow::showReceipt(int number) {
     ordersPreview_->setPlainText(q(toText(*order)));
 }
 
+
 bool MainWindow::orderMatchesFilters(const Order& order) const {
     QString number = ordersSearchEdit_->text().trimmed();
     QString date = ordersDateEdit_->text().trimmed();
-    int status = ordersStatusBox_->currentIndex();
     if (!number.isEmpty() && !QString::number(order.number()).contains(number)) return false;
     if (!date.isEmpty() && !q(order.dateTime()).contains(date)) return false;
-    if (status == 1 && !order.isPaid()) return false;
-    if (status == 2 && order.isPaid()) return false;
     return true;
 }
+
 
 void MainWindow::refreshOrders() {
     ShiftReport report = cafe_.makeReport();
@@ -2053,6 +2055,7 @@ QWidget* MainWindow::buildComboTab() {
     setupTable(comboSuggestionsTable_, { "Блюда", "Чеков", "Популярность", "Действия" });
     comboSuggestionsTable_->setWordWrap(true);
     comboSuggestionsTable_->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    comboSuggestionsTable_->verticalHeader()->setMinimumSectionSize(48);
     comboSuggestionsTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     comboSuggestionsTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     comboSuggestionsTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);

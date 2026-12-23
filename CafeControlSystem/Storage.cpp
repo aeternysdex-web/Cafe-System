@@ -176,7 +176,11 @@ void DataStorage::load(Cafe& cafe, const std::filesystem::path& path) {
                 EmployeePtr employee;
                 if (parts[1] == "A") {
                     needParts(parts, 6, "STAFF|A");
-                    employee = std::make_shared<Administrator>(parts[2], parts[3], parts[4], parts[5], true);
+                    bool alreadyHashed = (parts[5].size() == 64 &&
+                        std::all_of(parts[5].begin(), parts[5].end(), [](char c) {
+                            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                            }));
+                    employee = std::make_shared<Administrator>(parts[2], parts[3], parts[4], parts[5], alreadyHashed);
                     adminSeen = true;
                 }
                 else if (parts[1] == "E") {

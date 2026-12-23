@@ -149,6 +149,7 @@ QPushButton:pressed { background: @pressed@; }
 QPushButton:default { border-color: @accent@; }
 QPushButton:disabled { background: @disabledBg@; color: @disabledText@; border-color: @disabledBorder@; }
 QPushButton[compact="true"] { padding: 4px 0px; font-weight: bold; }
+QPushButton[inTable="true"] { padding: 3px 10px; min-height: 18px; }
 QPushButton[back="true"] { font-size: 15pt; font-weight: bold; padding: 2px 14px; }
 QPushButton[primary="true"] { background: @accent@; color: @onAccent@; border: 1px solid @accent@; font-weight: bold; }
 QPushButton[primary="true"]:hover { background: @accentHover@; border-color: @accentHover@; }

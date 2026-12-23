@@ -164,7 +164,6 @@ private:
     QLabel* ordersSummary_ = nullptr;
     QLineEdit* ordersSearchEdit_ = nullptr;
     QLineEdit* ordersDateEdit_ = nullptr;
-    QComboBox* ordersStatusBox_ = nullptr;
     QGroupBox* openOrdersBox_ = nullptr;
     QGroupBox* closedOrdersBox_ = nullptr;
     QLabel* receiptTitle_ = nullptr;
