@@ -6,7 +6,7 @@
 
 ## Качество кода (SonarCloud)
 
-- **Анализ проекта в SonarCloud:** [Перейти к отчёту SonarCloud](https://sonarcloud.io/project/overview?id=YOUR_PROJECT_KEY)
+- **Анализ проекта в SonarCloud:** [Перейти к отчёту SonarCloud]([https://sonarcloud.io/project/overview?id=YOUR_PROJECT_KEY](https://sonarcloud.io/project/overview?id=aeternysdex-web_Cafe-System))
 
 <!-- При желании можно добавить бейдж Quality Gate, заменив YOUR_PROJECT_KEY:
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=YOUR_PROJECT_KEY&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=YOUR_PROJECT_KEY)
